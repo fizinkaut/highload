@@ -1,0 +1,82 @@
+syntax = "proto3";
+
+package chess.play.v1;
+
+// Внутренний интерфейс gateway → play-service. Канал mTLS.
+// Gateway передаёт проверенный sub в metadata x-principal; клиент не может
+// переопределить его. Дедлайн RPC наследуется от внешнего запроса.
+service PlayService {
+  // S1, 2a. request_id стабилен при повторе. Сначала ищется записанный
+  // результат команды, затем проверяются версия, часы и право хода.
+  // INVALID_ARGUMENT — некорректная команда, PERMISSION_DENIED — чужая партия,
+  // NOT_FOUND — партия отсутствует, FAILED_PRECONDITION — ход уже невозможен,
+  // ALREADY_EXISTS — тот же ключ с другим телом. Повтор с исходным ключом
+  // после UNAVAILABLE/DEADLINE_EXCEEDED допустим в пределах общего дедлайна.
+  rpc SubmitMove(SubmitMoveRequest) returns (MoveReceipt);
+  // S2, 2b. Хэш команды включает контроль времени и region_rtts, упорядоченные
+  // по region. Повтор прежнего тела с тем же request_id возвращает исходный ticket_id.
+  // INVALID_ARGUMENT, ALREADY_EXISTS (иной payload), FAILED_PRECONDITION
+  // (уже есть активная партия/несовместимая заявка) окончательны.
+  // Временные сбои: UNAVAILABLE, DEADLINE_EXCEEDED.
+  rpc JoinQueue(JoinQueueRequest) returns (Ticket);
+  // S2, 2c. Чтение текущего состояния своей заявки без побочных эффектов.
+  // Окончательные: INVALID_ARGUMENT, NOT_FOUND, PERMISSION_DENIED.
+  // Временные: UNAVAILABLE, DEADLINE_EXCEEDED.
+  rpc GetTicket(TicketRef) returns (Ticket);
+  // S2, 2d. Повтор отменённой заявки вернёт CANCELLED. Если матч уже создан,
+  // FAILED_PRECONDITION. Остальные ошибки и право доступа как у GetTicket.
+  rpc LeaveQueue(TicketRef) returns (Ticket);
+}
+
+message SubmitMoveRequest {
+  string game_id = 1;      // UUID партии
+  string request_id = 2;   // UUID из Idempotency-Key
+  uint64 expected_seq = 3; // номер последнего применённого изменения
+  oneof action {
+    string move_uci = 4;  // обязательный вариант для хода, например e7e8q
+    DrawOffer offer_draw = 5;
+    DrawAcceptance accept_draw = 6;
+    Resignation resign = 7;
+  }
+}
+message DrawOffer {}
+message DrawAcceptance {}
+message Resignation {}
+
+message MoveReceipt {
+  string game_id = 1;
+  uint64 seq = 2;
+  int64 committed_at_ms = 3; // Unix time в мс
+  uint64 white_ms = 4;       // часы после команды, в мс
+  uint64 black_ms = 5;
+  string result = 6;         // * (игра идёт), 1-0, 0-1 или 1/2-1/2
+}
+
+message JoinQueueRequest {
+  string request_id = 1;     // UUID из Idempotency-Key
+  uint32 initial_ms = 2;     // > 0
+  uint32 increment_ms = 3;   // >= 0
+  repeated RegionRtt region_rtts = 4; // 1..6 уникальных доступных регионов
+}
+message RegionRtt {
+  string region = 1;    // msk, ovb, vvo, eu, us, asia; допускается один замер на регион
+  uint32 rtt_ms = 2;    // 1..3000 мс, для геоподбора; часы игры используют серверные замеры
+}
+message TicketRef {
+  string ticket_id = 1;      // UUID из JoinQueue
+}
+enum TicketState {
+  TICKET_STATE_UNSPECIFIED = 0;
+  QUEUED = 1;
+  MATCHED = 2;
+  CANCELLED = 3;
+  VOID = 4;            // Партия аннулирована после fence. Можно подать новую заявку.
+}
+message Ticket {
+  string ticket_id = 1;
+  TicketState state = 2;
+  int64 enqueued_at_ms = 3;
+  optional string game_id = 4;    // при MATCHED и VOID
+  optional string region = 5;     // при MATCHED и VOID
+  optional int64 matched_at_ms = 6; // при MATCHED и VOID
+}

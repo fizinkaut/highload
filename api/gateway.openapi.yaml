@@ -1,0 +1,380 @@
+openapi: 3.0.3
+info:
+  title: Онлайн-шахматы — gateway
+  version: 1.0.0
+  description: |
+    Время на проводе — миллисекунды Unix epoch, длительности — миллисекунды.
+    Шлюз локально проверяет подпись токена, issuer, audience и срок действия.
+    Игрок авторизуется как участник партии, зритель получает права чтения.
+    Один Idempotency-Key соответствует одному телу запроса в области субъекта
+    и операции. Сервер хранит результат вместе с изменением состояния.
+    После 503, 504 или потери соединения команда безопасно повторяется
+    с исходным ключом в пределах общего дедлайна. Ошибки 4xx окончательны
+    для неизменённого запроса. Для чтения ключ не нужен.
+security:
+  - bearer: []
+paths:
+  /games/{gameId}/moves:
+    post:
+      operationId: submitMove
+      x-scenarios: [S1]
+      x-link: '1a'
+      summary: Подтвердить ход или игровое действие
+      description: >-
+        Сервер списывает время по своим часам с ограниченной компенсацией измеренной задержки. Повтор ключа возвращает первоначальный ответ. При устаревшем expectedSeq или нелегальном ходе вернётся 409.
+      parameters:
+        - {$ref: '#/components/parameters/GameId'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/SubmitMove'}}}
+      responses:
+        '200':
+          description: 'Ход надёжно записан.'
+          content: {application/json: {schema: {$ref: '#/components/schemas/MoveReceipt'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+  /queue/tickets:
+    post:
+      operationId: joinQueue
+      x-scenarios: [S2]
+      x-link: '1b'
+      summary: Встать в очередь
+      description: >-
+        Клиент передаёт измеренные RTT до доступных регионов. Шлюз и play-service проверяют границы и уникальность региона. Для подбора нужны общие здоровые регионы двух игроков. Из них выбирается регион с минимальной разницей RTT, при равенстве — с минимальной суммой. Показания клиента применяются только при подборе региона. Повтор с исходным ключом и тем же телом возвращает прежнюю заявку. Хэш включает контроль времени и список RTT, отсортированный по региону. У одного игрока допускается только одна активная заявка или партия.
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/JoinQueue'}}}
+      responses:
+        '201':
+          description: 'Заявка зарегистрирована.'
+          content: {application/json: {schema: {$ref: '#/components/schemas/Ticket'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+  /queue/tickets/{ticketId}:
+    get:
+      operationId: getTicket
+      x-scenarios: [S2]
+      x-link: '1c'
+      summary: Узнать, нашлась ли пара
+      description: >-
+        Игрок читает свою заявку. В состоянии MATCHED получает регион и идентификатор партии. При аннулировании партии после изоляции отказавшего региона заявка получает состояние VOID, сохраняет идентификатор и регион партии. Игрок может подать новую заявку.
+      parameters:
+        - {$ref: '#/components/parameters/TicketId'}
+      responses:
+        '200':
+          description: 'Текущее состояние заявки.'
+          content: {application/json: {schema: {$ref: '#/components/schemas/Ticket'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+    delete:
+      operationId: leaveQueue
+      x-scenarios: [S2]
+      x-link: '1d'
+      summary: Выйти из очереди
+      description: >-
+        Повторная отмена отменённой заявки вернёт CANCELLED. Если пара уже создана, игрок получит 409.
+      parameters:
+        - {$ref: '#/components/parameters/TicketId'}
+      responses:
+        '200':
+          description: 'Отмена подтверждена.'
+          content: {application/json: {schema: {$ref: '#/components/schemas/Ticket'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+  /games/{gameId}/feed:
+    get:
+      operationId: openFeed
+      x-scenarios: [S1, S3]
+      x-link: '1e'
+      summary: Открыть трансляцию партии
+      description: >-
+        Первый кадр snapshot содержит последнюю разрешённую позицию, в том числе при переподключении. Последующие кадры GameUpdate идут по возрастанию seq. SSE id совпадает с seq. Last-Event-ID задаёт нижнюю границу при восстановлении, допустима замена пропущенных кадров целым снимком. При разрыве порядка клиент заново открывает поток. Участники видят все подтверждённые действия, турнирный зритель видит только кадры, для которых committedAtMs + policyDelayMs уже наступило.
+      parameters:
+        - {$ref: '#/components/parameters/GameId'}
+        - {$ref: '#/components/parameters/LastEventId'}
+      responses:
+        '200':
+          description: 'Поток кадров; каждый data содержит JSON.'
+          content:
+            text/event-stream:
+              schema: {type: string}
+              x-events:
+                snapshot: {$ref: '#/components/schemas/Snapshot'}
+                GameUpdate: {$ref: '#/components/schemas/GameUpdate'}
+              x-update-link: '1f'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+  /games/{gameId}/replay:
+    get:
+      operationId: getReplay
+      x-scenarios: [S4]
+      x-link: '1g'
+      summary: Прочитать завершённую партию
+      description: >-
+        Возвращает стартовую позицию и последовательность ходов. Для идущей партии вернётся 409. У зрителя турнирной партии окончание становится доступным после задержки трансляции.
+      parameters:
+        - {$ref: '#/components/parameters/GameId'}
+      responses:
+        '200':
+          description: 'Готовый реплей.'
+          content: {application/json: {schema: {$ref: '#/components/schemas/Replay'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+  /games/{gameId}/analyses:
+    post:
+      operationId: requestAnalysis
+      x-scenarios: [S4]
+      x-link: '1h'
+      summary: Заказать анализ партии
+      description: >-
+        Анализ завершённой партии доступен игроку. На сочетание gameId и profileVersion создаётся одна работа. Повтор возвращает её analysisId, включая случай, когда результат уже готов.
+      parameters:
+        - {$ref: '#/components/parameters/GameId'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/AnalysisRequest'}}}
+      responses:
+        '202':
+          description: 'Идентификатор работы и её состояние.'
+          content: {application/json: {schema: {$ref: '#/components/schemas/AnalysisTicket'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+  /analyses/{analysisId}:
+    get:
+      operationId: getAnalysis
+      x-scenarios: [S4]
+      x-link: '1i'
+      summary: Проверить готовность анализа
+      description: >-
+        Возвращает статус. После завершения вместе со статусом доступны оценки позиций. Зритель получает доступ после публикации последнего хода с учётом турнирной задержки.
+      parameters:
+        - {$ref: '#/components/parameters/AnalysisId'}
+      responses:
+        '200':
+          description: 'Состояние и результат работы.'
+          content: {application/json: {schema: {$ref: '#/components/schemas/Analysis'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer, bearerFormat: JWT}
+  parameters:
+    GameId: {in: path, name: gameId, required: true, schema: {type: string, format: uuid}}
+    TicketId: {in: path, name: ticketId, required: true, schema: {type: string, format: uuid}}
+    AnalysisId: {in: path, name: analysisId, required: true, schema: {type: string, format: uuid}}
+    IdempotencyKey: {in: header, name: Idempotency-Key, required: true, schema: {type: string, format: uuid}}
+    LastEventId:
+      in: header
+      name: Last-Event-ID
+      required: false
+      description: Целый seq последнего применённого изменения этой партии, десятичная строка.
+      schema: {type: string, pattern: '^[0-9]+$'}
+  responses:
+    BadRequest:
+      description: Некорректный формат или значение поля.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Unauthenticated:
+      description: Токен отсутствует, истёк или имеет неверную подпись.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Forbidden:
+      description: Действие запрещено для данного субъекта.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Missing:
+      description: Ресурс не найден.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Conflict:
+      description: Состояние изменилось, нарушено предусловие либо ключ повторно использован с другим телом.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Unavailable:
+      description: Временная недоступность сервиса.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Timeout:
+      description: Истёк дедлайн, итог команды может быть неизвестен.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: {type: string, example: STALE_VERSION}
+        message: {type: string}
+    SubmitMove:
+      type: object
+      additionalProperties: false
+      required: [expectedSeq]
+      properties:
+        expectedSeq: {type: integer, format: int64, minimum: 0}
+        moveUci: {type: string, pattern: '^[a-h][1-8][a-h][1-8][qrbn]?$'}
+        offerDraw: {type: boolean, enum: [true]}
+        acceptDraw: {type: boolean, enum: [true]}
+        resign: {type: boolean, enum: [true]}
+      oneOf:
+        - required: [moveUci]
+        - required: [offerDraw]
+        - required: [acceptDraw]
+        - required: [resign]
+    MoveReceipt:
+      type: object
+      required: [gameId, seq, committedAtMs, whiteMs, blackMs, result]
+      properties:
+        gameId: {type: string, format: uuid}
+        seq: {type: integer, format: int64, minimum: 1}
+        committedAtMs: {type: integer, format: int64}
+        whiteMs: {type: integer, format: int64, minimum: 0}
+        blackMs: {type: integer, format: int64, minimum: 0}
+        result: {$ref: '#/components/schemas/GameResult'}
+    GameResult:
+      type: string
+      enum: ['*', '1-0', '0-1', '1/2-1/2']
+    JoinQueue:
+      type: object
+      additionalProperties: false
+      required: [initialMs, incrementMs, regionRtts]
+      properties:
+        initialMs: {type: integer, minimum: 1, maximum: 4294967295}
+        incrementMs: {type: integer, minimum: 0, maximum: 4294967295}
+        regionRtts:
+          type: array
+          minItems: 1
+          maxItems: 6
+          description: Не более одного замера на регион. RTT в миллисекундах, без недоступных регионов.
+          items:
+            type: object
+            additionalProperties: false
+            required: [region, rttMs]
+            properties:
+              region: {type: string, enum: [msk, ovb, vvo, eu, us, asia]}
+              rttMs: {type: integer, minimum: 1, maximum: 3000}
+    Ticket:
+      type: object
+      required: [ticketId, state, enqueuedAtMs]
+      description: Для MATCHED и VOID заполнены gameId, region и matchedAtMs.
+      properties:
+        ticketId: {type: string, format: uuid}
+        state: {type: string, enum: [QUEUED, MATCHED, CANCELLED, VOID]}
+        enqueuedAtMs: {type: integer, format: int64}
+        gameId: {type: string, format: uuid}
+        region: {type: string}
+        matchedAtMs: {type: integer, format: int64}
+    Position:
+      type: object
+      required: [fen, whiteMs, blackMs, result]
+      properties:
+        fen: {type: string, description: Позиция и очередь хода в нотации FEN.}
+        whiteMs: {type: integer, format: int64, minimum: 0}
+        blackMs: {type: integer, format: int64, minimum: 0}
+        result: {$ref: '#/components/schemas/GameResult'}
+    Snapshot:
+      type: object
+      required: [gameId, seq, position, perspective, policyDelayMs, clockAnchorMs]
+      properties:
+        gameId: {type: string, format: uuid}
+        seq: {type: integer, format: int64, minimum: 0}
+        position: {$ref: '#/components/schemas/Position'}
+        perspective:
+          type: string
+          enum: [WHITE, BLACK, SPECTATOR]
+          description: Сервер сравнивает проверенный идентификатор пользователя с участниками партии. Клиент использует свой цвет для ориентации доски и доступных действий.
+        policyDelayMs: {type: integer, minimum: 0}
+        clockAnchorMs:
+          type: integer
+          format: int64
+          description: >-
+            Серверное время, к которому относятся whiteMs и blackMs на снимке.
+            Для seq=0 это старт партии, далее — committedAtMs последнего видимого
+            события. Пока партия идёт, SDK берёт активный цвет из FEN и вычитает
+            из его остатка max(0, serverNowMs − policyDelayMs − clockAnchorMs).
+            Показание ограничено нулём. После завершения оба остатка заморожены.
+    GameUpdate:
+      type: object
+      required: [gameId, seq, kind, committedAtMs, position]
+      properties:
+        gameId: {type: string, format: uuid}
+        seq: {type: integer, format: int64, minimum: 1}
+        kind: {type: string, enum: [move, offer_draw, accept_draw, resign, flag]}
+        moveUci: {type: string, description: Присутствует для move.}
+        committedAtMs: {type: integer, format: int64}
+        position: {$ref: '#/components/schemas/Position'}
+    Replay:
+      type: object
+      required: [gameId, initialFen, movesUci, result]
+      properties:
+        gameId: {type: string, format: uuid}
+        initialFen: {type: string}
+        movesUci: {type: array, items: {type: string}, description: Полуходы по порядку.}
+        result: {$ref: '#/components/schemas/GameResult'}
+    AnalysisRequest:
+      type: object
+      additionalProperties: false
+      required: [profileVersion]
+      properties:
+        profileVersion: {type: string, minLength: 1, description: Поддерживаемая версия профиля движка и глубины.}
+    AnalysisState: {type: string, enum: [QUEUED, RUNNING, READY, FAILED]}
+    AnalysisTicket:
+      type: object
+      required: [analysisId, state]
+      properties:
+        analysisId: {type: string, format: uuid}
+        state: {$ref: '#/components/schemas/AnalysisState'}
+    PositionEvaluation:
+      type: object
+      required: [ply]
+      properties:
+        ply: {type: integer, minimum: 0}
+        centipawns: {type: integer, description: Оценка с точки зрения белых.}
+        mateIn: {type: integer, description: При отрицательном значении мат получают белые.}
+        bestMoveUci: {type: string}
+      oneOf:
+        - required: [centipawns]
+        - required: [mateIn]
+    Analysis:
+      type: object
+      required: [analysisId, state, gameId, profileVersion]
+      description: При READY возвращается positions, при FAILED возвращается failureCode.
+      properties:
+        analysisId: {type: string, format: uuid}
+        state: {$ref: '#/components/schemas/AnalysisState'}
+        gameId: {type: string, format: uuid}
+        profileVersion: {type: string}
+        positions: {type: array, items: {$ref: '#/components/schemas/PositionEvaluation'}}
+        failureCode: {type: string}

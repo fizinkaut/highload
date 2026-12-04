@@ -1,0 +1,105 @@
+syntax = "proto3";
+
+package chess.view.v1;
+
+// Gateway → view-service, mTLS. Проверенный субъект передаётся в x-principal.
+service ViewService {
+  // S1, S3, 3a/3b. Первым идёт снимок, далее события по seq. Подписка
+  // на ту же партию ничего в ней не меняет. После обрыва открыть с last_seq.
+  // Возможен повтор кадров. Потребитель отбрасывает уже применённые seq.
+  // Окончательные: INVALID_ARGUMENT, NOT_FOUND, PERMISSION_DENIED.
+  // Временные: UNAVAILABLE, DEADLINE_EXCEEDED (установление потока).
+  rpc OpenFeed(FeedRequest) returns (stream FeedFrame);
+  // S4, 3c. Чистое чтение завершённой и доступной субъекту партии с учётом
+  // установленной задержки турнирной трансляции. Окончательные: NOT_FOUND,
+  // FAILED_PRECONDITION (партия идёт), INVALID_ARGUMENT, PERMISSION_DENIED.
+  // Временные: UNAVAILABLE, DEADLINE_EXCEEDED.
+  rpc GetReplay(GameRef) returns (Replay);
+  // S4, 3d. Ключ request_id сохраняет результат команды. Одна работа на
+  // (game_id, profile_version), в том числе при регистрации с другим ключом.
+  // ALREADY_EXISTS — повтор ключа с иным содержимым. Остальные ошибки как у GetReplay.
+  rpc RequestAnalysis(AnalysisRequest) returns (AnalysisTicket);
+  // S4, 3e. Чистое чтение статуса и результата, права как у реплея. Окончательные: NOT_FOUND,
+  // PERMISSION_DENIED, INVALID_ARGUMENT. Временные: UNAVAILABLE, DEADLINE_EXCEEDED.
+  rpc GetAnalysis(AnalysisRef) returns (Analysis);
+}
+
+message GameRef { string game_id = 1; }
+message FeedRequest {
+  string game_id = 1;       // UUID
+  optional uint64 last_seq = 2; // Last-Event-ID. Без него поток открывается впервые.
+}
+message Position {
+  string fen = 1;
+  uint64 white_ms = 2;
+  uint64 black_ms = 3;
+  string result = 4; // *, 1-0, 0-1, 1/2-1/2
+}
+enum Perspective {
+  PERSPECTIVE_UNSPECIFIED = 0; // на выходе запрещено
+  WHITE = 1;
+  BLACK = 2;
+  SPECTATOR = 3;
+}
+message Snapshot {
+  uint64 seq = 1;
+  Position position = 2;
+  uint64 policy_delay_ms = 3; // 0 у игроков. Задержка зрителя назначается сервером.
+  int64 clock_anchor_ms = 4;  // Unix ms старта при seq=0, иначе committed_at_ms
+                              // последнего видимого события. Клиент вычитает
+                              // max(0, server_now - policy_delay - anchor) только
+                              // у активной стороны незавершённой партии.
+  Perspective perspective = 5; // по идентификатору участника; SPECTATOR у остальных
+}
+message GameUpdate {
+  uint64 seq = 1;
+  string kind = 2;           // move, offer_draw, accept_draw, resign, flag
+  optional string move_uci = 3;
+  int64 committed_at_ms = 4;
+  Position position = 5;
+}
+message FeedFrame {
+  string game_id = 1;
+  oneof frame {
+    Snapshot snapshot = 2;
+    GameUpdate update = 3;
+  }
+}
+message Replay {
+  string game_id = 1;
+  string initial_fen = 2;
+  repeated string moves_uci = 3;
+  string result = 4;
+}
+message AnalysisRequest {
+  string game_id = 1;
+  string profile_version = 2;  // фиксирует версию движка, параметры поиска и глубину
+  string request_id = 3;
+}
+message AnalysisRef { string analysis_id = 1; }
+enum AnalysisState {
+  ANALYSIS_STATE_UNSPECIFIED = 0;
+  QUEUED = 1;
+  RUNNING = 2;
+  READY = 3;
+  FAILED = 4;
+}
+message AnalysisTicket {
+  string analysis_id = 1;
+  AnalysisState state = 2;
+}
+message PositionEvaluation {
+  uint32 ply = 1;
+  oneof score {
+    sint32 centipawns = 2; // оценка с точки зрения белых
+    sint32 mate_in = 3;    // отрицательное значение — мат белым
+  }
+  optional string best_move_uci = 4; // отсутствует в терминальной позиции
+}
+message Analysis {
+  AnalysisTicket ticket = 1;
+  string game_id = 2;
+  string profile_version = 3;
+  repeated PositionEvaluation positions = 4; // только READY
+  optional string failure_code = 5;          // только FAILED
+}
