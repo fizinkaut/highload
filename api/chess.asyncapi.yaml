@@ -1,0 +1,124 @@
+asyncapi: '2.6.0'
+info:
+  title: Онлайн-шахматы — события Kafka
+  version: 1.0.0
+  description: |
+    Контракт топиков на стороне брокера. Chess-db поставляет записи из
+    changefeed после фиксации транзакции. Ключ Kafka выбирает партицию,
+    JSON value содержит полезную нагрузку. Повторная доставка возможна
+    после сбоя CDC, ребалансировки или потери ответа на commit offset.
+    Успешная публикация подтверждается брокером, прикладного ответа нет.
+    При временной недоступности брокера или смене лидера издатель повторяет
+    публикацию с backoff. Невалидная схема или отсутствие прав требуют
+    исправления конфигурации. Читатель возобновляет чтение с сохранённого
+    offset; для некорректного payload останавливает партицию и подаёт сигнал.
+defaultContentType: application/json
+servers:
+  regional:
+    url: 'kafka.{region}.internal:9093'
+    protocol: kafka-secure
+    variables:
+      region:
+        description: Регион, обслуживающий партию или работу.
+channels:
+  game-moves:
+    description: |
+      Одна запись на подтверждённое изменение партии, включая флажок.
+      Логический partition key — gameId; в JSON-кодировке ключа CDC
+      допустима обёртка одного столбца в массив. Полученный seq <= версии
+      подписки отбрасывается. При пропуске версии view-service дожидается
+      пропущенного номера или восстанавливает разрешённый снимок из БД.
+      Две независимые группы читают один топик. View-service рассылает
+      изменения подписчикам, play-service на терминальном событии применяет
+      результат к рейтингам и освобождает игроков. Повтор финала безопасен
+      благодаря уникальной записи расчёта на gameId. Группа play-service
+      подтверждает offset терминального события после фиксации SettleGame.
+    # S1, S2, S3. Chess-db публикует, view-service и play-service читают.
+    publish:
+      operationId: publishGameCommitted
+      x-scenarios: [S1, S2, S3]
+      message: {$ref: '#/components/messages/GameCommitted'}
+    subscribe:
+      operationId: consumeGameCommitted
+      x-scenarios: [S1, S2, S3]
+      message: {$ref: '#/components/messages/GameCommitted'}
+  analysis-jobs:
+    description: |
+      Одна логическая запись на новый analysisId. Запись ключуется analysisId.
+      При CDC-кодировке ключ может быть массивом из одного UUID. Analyzer
+      подтверждает offset после сохранения результата или обнаружения уже
+      завершённой работы. Повтор может потратить CPU, публикация второго
+      результата блокируется уникальным analysisId и проверкой состояния.
+    # S4. Chess-db публикует, analyzer читает.
+    publish:
+      operationId: publishAnalysisRequested
+      x-scenarios: [S4]
+      message: {$ref: '#/components/messages/AnalysisRequested'}
+    subscribe:
+      operationId: consumeAnalysisRequested
+      x-scenarios: [S4]
+      message: {$ref: '#/components/messages/AnalysisRequested'}
+components:
+  messages:
+    # S1, S2, S3. Версия (gameId, seq) у подписчика и уникальный gameId у расчёта.
+    GameCommitted:
+      name: GameCommitted
+      payload:
+        type: object
+        required: [gameId, seq, kind, committedAtMs, position]
+        properties:
+          gameId: {type: string, format: uuid}
+          seq: {type: integer, minimum: 1}
+          kind: {type: string, enum: [move, offer_draw, accept_draw, resign, flag]}
+          moveUci:
+            type: [string, 'null']
+            pattern: '^[a-h][1-8][a-h][1-8][qrbn]?$'
+          committedAtMs: {type: integer, format: int64, minimum: 0}
+          position:
+            type: object
+            required: [fen, whiteMs, blackMs, result]
+            properties:
+              fen: {type: string}
+              whiteMs: {type: integer, minimum: 0}
+              blackMs: {type: integer, minimum: 0}
+              result: {type: string, enum: ['*', '1-0', '0-1', '1/2-1/2']}
+        oneOf:
+          - required: [moveUci]
+            properties:
+              kind: {const: move}
+              moveUci: {type: string}
+          - properties:
+              kind: {enum: [offer_draw, accept_draw, resign, flag]}
+              moveUci: {type: 'null'}
+      examples:
+        - payload:
+            gameId: '4d238740-bdc0-4f3f-a3fd-876bcc23bdef'
+            seq: 1
+            kind: move
+            moveUci: e2e4
+            committedAtMs: 1796400000000
+            position:
+              fen: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1'
+              whiteMs: 59210
+              blackMs: 60000
+              result: '*'
+    # S4. Результат однозначно задаётся analysisId и версией профиля.
+    AnalysisRequested:
+      name: AnalysisRequested
+      payload:
+        type: object
+        required: [analysisId, gameId, profileVersion, requestedAtMs]
+        properties:
+          analysisId: {type: string, format: uuid}
+          gameId: {type: string, format: uuid}
+          profileVersion:
+            type: string
+            minLength: 1
+            description: Неизменяемый профиль версии Stockfish и параметров поиска.
+          requestedAtMs: {type: integer, format: int64, minimum: 0}
+      examples:
+        - payload:
+            analysisId: 'ed948fc7-044f-53e3-936a-f9469f6b8486'
+            gameId: '4d238740-bdc0-4f3f-a3fd-876bcc23bdef'
+            profileVersion: standard-v1
+            requestedAtMs: 1796400420000
