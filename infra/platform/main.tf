@@ -24,7 +24,7 @@ provider "helm" {
 
 resource "helm_release" "base" {
   name             = "istio-base"
-  repository       = "https://istio-release.storage.googleapis.com/charts"
+  repository       = "https://blob.istio.io/istio-release/charts"
   chart            = "base"
   version          = "1.26.2"
   namespace        = "istio-system"
@@ -33,7 +33,7 @@ resource "helm_release" "base" {
 
 resource "helm_release" "pilot" {
   name             = "istiod"
-  repository       = "https://istio-release.storage.googleapis.com/charts"
+  repository       = "https://blob.istio.io/istio-release/charts"
   chart            = "istiod"
   version          = "1.26.2"
   namespace        = "istio-system"
@@ -44,7 +44,7 @@ resource "helm_release" "pilot" {
 
 resource "helm_release" "edge" {
   name             = "istio-ingressgateway"
-  repository       = "https://istio-release.storage.googleapis.com/charts"
+  repository       = "https://blob.istio.io/istio-release/charts"
   chart            = "gateway"
   version          = "1.26.2"
   namespace        = "istio-ingress"

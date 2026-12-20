@@ -9,7 +9,7 @@ from pathlib import Path
 import yaml
 
 KUBE = "1.33.0"
-ISTIO = "https://istio-release.storage.googleapis.com/charts"
+ISTIO = "https://blob.istio.io/istio-release/charts"
 STACK = "https://prometheus-community.github.io/helm-charts"
 CRDS = [
     "https://raw.githubusercontent.com/istio/istio/1.26.2/manifests/charts/base/files/crd-all.gen.yaml",
@@ -116,6 +116,8 @@ def check_platform(env, config):
             assert prom["retention"] == ("35d" if env=="prod" else "2d")
             for key in ("podMonitorSelector", "ruleSelector"):
                 assert prom[key]["matchLabels"]["stack"] == "chess"
+        if chart == "istiod":
+            assert any(o["kind"] == "Deployment" and o["metadata"]["name"] == "istiod" for o in objects)
         if chart == "gateway":
             pod = next(o["spec"]["template"] for o in objects if o["kind"]=="Deployment")
             assert pod["metadata"]["labels"]["istio"] == "ingressgateway"
