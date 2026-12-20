@@ -40,7 +40,7 @@ spec:
           image: cockroachdb/cockroach:v25.2.3
           command: [/cockroach/cockroach]
           args:
-            - {{ if eq $.Values.rf 1 }}start-single-node{{ else }}start{{ end }}
+            - {{ if eq (int $.Values.rf) 1 }}start-single-node{{ else }}start{{ end }}
             - --certs-dir=/certs
             - --store=/data/store
             - --advertise-addr=$(POD_NAME).crdb.data.svc.cluster.local:26257
