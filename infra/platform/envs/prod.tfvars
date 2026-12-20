@@ -1,0 +1,5 @@
+env               = "prod"
+context           = "gke_fizinkaut-chess-prod_europe-west4_chess-prod"
+kubeconfig        = "~/.kube/config"
+monitoring_values = "monitoring-values-prod.yaml"
+ingress_ip        = "192.0.2.20"

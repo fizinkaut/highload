@@ -1,0 +1,14 @@
+{
+  "zones": [
+    "europe-west4-a"
+  ],
+  "dbReplicasPerZone": 1,
+  "dbSize": "10Gi",
+  "dbCPU": "500m",
+  "dbMemory": "2Gi",
+  "kafkaSize": "10Gi",
+  "kafkaCPU": "300m",
+  "kafkaMemory": "1Gi",
+  "rf": 1,
+  "minISR": 1
+}

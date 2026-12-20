@@ -1,0 +1,310 @@
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "AppProject",
+  "metadata": {
+    "name": "chess-prod",
+    "namespace": "argocd"
+  },
+  "spec": {
+    "sourceRepos": [
+      "https://github.com/fizinkaut/highload.git"
+    ],
+    "destinations": [
+      {
+        "namespace": "chess",
+        "server": "https://gke-prod.example.com"
+      }
+    ],
+    "clusterResourceWhitelist": [],
+    "namespaceResourceWhitelist": [
+      {
+        "group": "apps",
+        "kind": "Deployment"
+      },
+      {
+        "group": "",
+        "kind": "Service"
+      },
+      {
+        "group": "policy",
+        "kind": "PodDisruptionBudget"
+      },
+      {
+        "group": "autoscaling",
+        "kind": "HorizontalPodAutoscaler"
+      },
+      {
+        "group": "networking.istio.io",
+        "kind": "Gateway"
+      },
+      {
+        "group": "networking.istio.io",
+        "kind": "VirtualService"
+      },
+      {
+        "group": "networking.istio.io",
+        "kind": "DestinationRule"
+      },
+      {
+        "group": "security.istio.io",
+        "kind": "PeerAuthentication"
+      }
+    ]
+  }
+}
+---
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "Application",
+  "metadata": {
+    "name": "chess-prod",
+    "namespace": "argocd"
+  },
+  "spec": {
+    "project": "chess-prod",
+    "source": {
+      "repoURL": "https://github.com/fizinkaut/highload.git",
+      "targetRevision": "main",
+      "path": "deploy/chess",
+      "helm": {
+        "releaseName": "chess",
+        "valueFiles": [
+          "values-prod.yaml"
+        ]
+      }
+    },
+    "destination": {
+      "namespace": "chess",
+      "server": "https://gke-prod.example.com"
+    },
+    "syncPolicy": {
+      "syncOptions": [
+        "FailOnSharedResource=true",
+        "RespectIgnoreDifferences=true"
+      ]
+    },
+    "ignoreDifferences": [
+      {
+        "group": "apps",
+        "kind": "Deployment",
+        "namespace": "chess",
+        "name": "gateway",
+        "jsonPointers": [
+          "/spec/replicas"
+        ]
+      }
+    ]
+  }
+}
+---
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "AppProject",
+  "metadata": {
+    "name": "data-prod",
+    "namespace": "argocd"
+  },
+  "spec": {
+    "sourceRepos": [
+      "https://github.com/fizinkaut/highload.git"
+    ],
+    "destinations": [
+      {
+        "namespace": "data",
+        "server": "https://gke-prod.example.com"
+      }
+    ],
+    "clusterResourceWhitelist": [],
+    "namespaceResourceWhitelist": [
+      {
+        "group": "apps",
+        "kind": "StatefulSet"
+      },
+      {
+        "group": "",
+        "kind": "Service"
+      },
+      {
+        "group": "policy",
+        "kind": "PodDisruptionBudget"
+      }
+    ]
+  }
+}
+---
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "Application",
+  "metadata": {
+    "name": "data-prod",
+    "namespace": "argocd"
+  },
+  "spec": {
+    "project": "data-prod",
+    "source": {
+      "repoURL": "https://github.com/fizinkaut/highload.git",
+      "targetRevision": "main",
+      "path": "deploy/data",
+      "helm": {
+        "releaseName": "data",
+        "valueFiles": [
+          "values-prod.yaml"
+        ]
+      }
+    },
+    "destination": {
+      "namespace": "data",
+      "server": "https://gke-prod.example.com"
+    },
+    "syncPolicy": {
+      "syncOptions": [
+        "FailOnSharedResource=true"
+      ]
+    }
+  }
+}
+---
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "AppProject",
+  "metadata": {
+    "name": "monitoring-prod",
+    "namespace": "argocd"
+  },
+  "spec": {
+    "sourceRepos": [
+      "https://github.com/fizinkaut/highload.git"
+    ],
+    "destinations": [
+      {
+        "namespace": "monitoring",
+        "server": "https://gke-prod.example.com"
+      }
+    ],
+    "clusterResourceWhitelist": [],
+    "namespaceResourceWhitelist": [
+      {
+        "group": "monitoring.coreos.com",
+        "kind": "PodMonitor"
+      },
+      {
+        "group": "monitoring.coreos.com",
+        "kind": "PrometheusRule"
+      }
+    ]
+  }
+}
+---
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "Application",
+  "metadata": {
+    "name": "scrape-prod",
+    "namespace": "argocd"
+  },
+  "spec": {
+    "project": "monitoring-prod",
+    "source": {
+      "repoURL": "https://github.com/fizinkaut/highload.git",
+      "targetRevision": "main",
+      "path": "monitoring/scrape",
+      "directory": {
+        "recurse": false
+      }
+    },
+    "destination": {
+      "namespace": "monitoring",
+      "server": "https://gke-prod.example.com"
+    },
+    "syncPolicy": {
+      "syncOptions": [
+        "FailOnSharedResource=true"
+      ]
+    }
+  }
+}
+---
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "Application",
+  "metadata": {
+    "name": "rules-prod",
+    "namespace": "argocd"
+  },
+  "spec": {
+    "project": "monitoring-prod",
+    "source": {
+      "repoURL": "https://github.com/fizinkaut/highload.git",
+      "targetRevision": "main",
+      "path": "monitoring/rules",
+      "directory": {
+        "recurse": false
+      }
+    },
+    "destination": {
+      "namespace": "monitoring",
+      "server": "https://gke-prod.example.com"
+    },
+    "syncPolicy": {
+      "syncOptions": [
+        "FailOnSharedResource=true"
+      ]
+    }
+  }
+}
+---
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "AppProject",
+  "metadata": {
+    "name": "istio-ingress-prod",
+    "namespace": "argocd"
+  },
+  "spec": {
+    "sourceRepos": [
+      "https://github.com/fizinkaut/highload.git"
+    ],
+    "destinations": [
+      {
+        "namespace": "istio-ingress",
+        "server": "https://gke-prod.example.com"
+      }
+    ],
+    "clusterResourceWhitelist": [],
+    "namespaceResourceWhitelist": [
+      {
+        "group": "telemetry.istio.io",
+        "kind": "Telemetry"
+      }
+    ]
+  }
+}
+---
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "Application",
+  "metadata": {
+    "name": "edge-prod",
+    "namespace": "argocd"
+  },
+  "spec": {
+    "project": "istio-ingress-prod",
+    "source": {
+      "repoURL": "https://github.com/fizinkaut/highload.git",
+      "targetRevision": "main",
+      "path": "monitoring/edge",
+      "directory": {
+        "recurse": false
+      }
+    },
+    "destination": {
+      "namespace": "istio-ingress",
+      "server": "https://gke-prod.example.com"
+    },
+    "syncPolicy": {
+      "syncOptions": [
+        "FailOnSharedResource=true"
+      ]
+    }
+  }
+}

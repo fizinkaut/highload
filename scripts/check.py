@@ -1,0 +1,154 @@
+"""Run from the repository root with Python 3.11+ and PyYAML."""
+import json
+import re
+import subprocess
+import tempfile
+import urllib.request
+from pathlib import Path
+
+import yaml
+
+KUBE = "1.33.0"
+ISTIO = "https://istio-release.storage.googleapis.com/charts"
+STACK = "https://prometheus-community.github.io/helm-charts"
+CRDS = [
+    "https://raw.githubusercontent.com/istio/istio/1.26.2/manifests/charts/base/files/crd-all.gen.yaml",
+    "https://raw.githubusercontent.com/argoproj/argo-cd/v3.0.6/manifests/crds/application-crd.yaml",
+    "https://raw.githubusercontent.com/argoproj/argo-cd/v3.0.6/manifests/crds/appproject-crd.yaml",
+    "https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.82.2/example/prometheus-operator-crd/monitoring.coreos.com_podmonitors.yaml",
+    "https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.82.2/example/prometheus-operator-crd/monitoring.coreos.com_prometheusrules.yaml",
+]
+
+def run(*args, stdin=None):
+    print("+", *map(str, args), flush=True)
+    proc = subprocess.run(list(map(str, args)), text=True, encoding="utf-8", input=stdin, stdout=subprocess.PIPE)
+    if proc.returncode:
+        print(proc.stdout)
+        proc.check_returncode()
+    return proc.stdout
+
+def strict(schema):
+    if isinstance(schema, list):
+        return [strict(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    out = {k: strict(v) for k, v in schema.items()}
+    if out.get("properties") and not out.get("x-kubernetes-preserve-unknown-fields"):
+        out.setdefault("additionalProperties", False)
+    if out.get("x-kubernetes-int-or-string"):
+        out["type"] = ["integer", "string"]
+    return out
+
+def schemas(tmp):
+    for url in CRDS:
+        with urllib.request.urlopen(url, timeout=60) as response:
+            for doc in yaml.safe_load_all(response.read()):
+                if not doc or doc["kind"] != "CustomResourceDefinition":
+                    continue
+                spec = doc["spec"]
+                for version in spec["versions"]:
+                    if not version.get("served"):
+                        continue
+                    target = tmp / f"{spec['group']}-{spec['names']['kind'].lower()}-{version['name']}.json"
+                    schema = strict(version["schema"]["openAPIV3Schema"])
+                    target.write_text(json.dumps(schema), encoding="utf-8")
+
+def validate(text, tmp):
+    local = str(tmp / "{{.Group}}-{{.ResourceKind}}-{{.ResourceAPIVersion}}.json")
+    # JSON-compatible YAML is normalised before validation, including multi-doc files.
+    docs = [o for o in yaml.safe_load_all(text) if o]
+    assert docs
+    print(run("kubeconform", "-strict", "-summary", "-kubernetes-version", KUBE,
+              "-schema-location", "default", "-schema-location", local,
+              stdin=yaml.safe_dump_all(docs, sort_keys=False)), flush=True)
+    return docs
+
+def check_values(folder, env):
+    tf = Path(folder, "main.tf").read_text(encoding="utf-8")
+    declared = dict(re.findall(r'variable "(\w+)"\s*\{\s*type\s*=\s*(\S+)', tf))
+    values = {}
+    for line in Path(folder, "envs", env+".tfvars").read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            key, val = line.split("=", 1)
+            values[key.strip()] = json.loads(val)
+    assert set(values) == set(declared)
+    for key, typ in declared.items():
+        assert isinstance(values[key], {"string": str, "number": int, "list(string)": list}[typ])
+        if typ == "list(string)":
+            assert all(isinstance(z, str) for z in values[key])
+    assert values["env"] == env
+    return values
+
+def check_platform(env, config):
+    for chart, release, ns, values in [
+        ("base", "istio-base", "istio-system", None),
+        ("istiod", "istiod", "istio-system", f"istiod-{env}.yaml"),
+        ("gateway", "istio-ingressgateway", "istio-ingress", f"gateway-{env}.yaml"),
+        ("kube-prometheus-stack", "monitoring", "monitoring", config["monitoring_values"]),
+    ]:
+        stack = release == "monitoring"
+        args = ["helm", "template", release, chart, "--repo", STACK if stack else ISTIO,
+                "--version", "72.6.2" if stack else "1.26.2", "--namespace", ns,
+                "--kube-version", KUBE]
+        if values:
+            args += ["-f", "infra/platform/"+values]
+        if chart == "gateway":
+            args += ["--set-string", "service.loadBalancerIP="+config["ingress_ip"]]
+        if stack or chart == "base":
+            args.append("--include-crds")
+        objects = [d for d in yaml.safe_load_all(run(*args)) if d]
+        assert objects
+        if stack:
+            crds = {d["spec"]["names"]["kind"] for d in objects if d["kind"] == "CustomResourceDefinition"}
+            assert {"Prometheus", "PodMonitor", "ServiceMonitor", "PrometheusRule"} <= crds
+            assert any(o["kind"]=="Deployment" and "operator" in o["metadata"]["name"] for o in objects)
+            prom = next(o["spec"] for o in objects if o["kind"] == "Prometheus")
+            assert prom["retention"] == ("35d" if env=="prod" else "2d")
+            for key in ("podMonitorSelector", "ruleSelector"):
+                assert prom[key]["matchLabels"]["stack"] == "chess"
+        if chart == "gateway":
+            pod = next(o["spec"]["template"] for o in objects if o["kind"]=="Deployment")
+            assert pod["metadata"]["labels"]["istio"] == "ingressgateway"
+            assert any(p["containerPort"]==15090 for p in pod["spec"]["containers"][0]["ports"])
+
+def main():
+    for command in [("helm","version","--short"), ("terraform","version"),
+                    ("kubeconform","-v"), ("promtool","--version")]:
+        print(run(*command))
+    with tempfile.TemporaryDirectory() as dest:
+        tmp = Path(dest)
+        schemas(tmp)
+        for folder in ("infra/terraform", "infra/platform"):
+            print(run("terraform", "-chdir="+folder, "init", "-backend=false", "-input=false"))
+            print(run("terraform", "-chdir="+folder, "validate"))
+        for env in ["dev", "prod"]:
+            cloud = check_values("infra/terraform", env)
+            platform = check_values("infra/platform", env)
+            assert cloud["nodes_per_zone"] == (20 if env=="prod" else 1)
+            for name in ["chess", "data"]:
+                chart = Path("deploy", name)
+                values = chart / f"values-{env}.yaml"
+                if name == "data":
+                    assert yaml.safe_load(values.read_text(encoding="utf-8"))["zones"] == cloud["zones"]
+                print(run("helm","lint",chart,"-f",values,"--kube-version",KUBE,"--strict"))
+                objects = validate(run("helm","template",name,chart,"-n",name,"-f",values,
+                                       "--kube-version",KUBE), tmp)
+                if name == "chess":
+                    kinds = [o["kind"] for o in objects]
+                    assert kinds.count("Deployment")==4 and kinds.count("VirtualService")==3
+                    assert kinds.count("HorizontalPodAutoscaler")==int(env=="prod")
+                    assert kinds.count("PodDisruptionBudget")==4*int(env=="prod")
+                else:
+                    assert sum(x["spec"]["replicas"] for x in objects if x["kind"]=="StatefulSet")== (51 if env=="prod" else 2)
+            validate(Path(f"deploy/argocd/{env}.yaml").read_text(encoding="utf-8"),tmp)
+            check_platform(env, platform)
+        for file in sorted(Path("monitoring").rglob("*.yaml")):
+            for doc in validate(file.read_text(encoding="utf-8"),tmp):
+                if doc["kind"]=="PrometheusRule":
+                    raw = tmp / (doc["metadata"]["name"] + ".yaml")
+                    raw.write_text(yaml.safe_dump(doc["spec"], allow_unicode=True))
+                    print(run("promtool","check","rules",raw))
+        print("All checks passed")
+
+if __name__ == "__main__":
+    main()

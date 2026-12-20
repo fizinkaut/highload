@@ -1,0 +1,5 @@
+env               = "dev"
+context           = "gke_fizinkaut-chess-dev_europe-west4-a_chess-dev"
+kubeconfig        = "~/.kube/config"
+monitoring_values = "monitoring-values-dev.yaml"
+ingress_ip        = "192.0.2.10"
