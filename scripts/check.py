@@ -40,6 +40,10 @@ def strict(schema):
     return out
 
 def schemas(tmp):
+    # CRDs may omit the three fields implicitly supplied by the API server.
+    base = "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/master"
+    with urllib.request.urlopen(f"{base}/v{KUBE}-standalone-strict/deployment-apps-v1.json", timeout=60) as response:
+        metadata = json.load(response)["properties"]["metadata"]
     for url in CRDS:
         with urllib.request.urlopen(url, timeout=60) as response:
             for doc in yaml.safe_load_all(response.read()):
@@ -51,6 +55,12 @@ def schemas(tmp):
                         continue
                     target = tmp / f"{spec['group']}-{spec['names']['kind'].lower()}-{version['name']}.json"
                     schema = strict(version["schema"]["openAPIV3Schema"])
+                    schema["properties"].update({
+                        "apiVersion": {"type": "string", "enum": [spec["group"] + "/" + version["name"]]},
+                        "kind": {"type": "string", "enum": [spec["names"]["kind"]]},
+                        "metadata": metadata,
+                    })
+                    schema["required"] = sorted(set(schema.get("required", [])) | {"apiVersion", "kind", "metadata", "spec"})
                     target.write_text(json.dumps(schema), encoding="utf-8")
 
 def validate(text, tmp):
