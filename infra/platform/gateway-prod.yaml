@@ -2,8 +2,8 @@ labels: {istio: ingressgateway, app: istio-ingressgateway}
 autoscaling: {enabled: false}
 replicaCount: 15
 resources:
-  requests: {cpu: 2, memory: 2Gi}
-  limits: {cpu: 4, memory: 4Gi}
+  requests: {cpu: "2", memory: 2Gi}
+  limits: {cpu: "4", memory: 4Gi}
 service:
   type: LoadBalancer
   ports:
