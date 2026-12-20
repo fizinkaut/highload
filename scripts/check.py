@@ -8,6 +8,14 @@ from pathlib import Path
 
 import yaml
 
+
+class ChartLoader(yaml.SafeLoader):
+    pass
+
+
+# Prometheus CRD enums contain a bare =, a YAML 1.1 special scalar.
+ChartLoader.add_constructor("tag:yaml.org,2002:value", ChartLoader.construct_scalar)
+
 KUBE = "1.33.0"
 ISTIO = "https://blob.istio.io/istio-release/charts"
 STACK = "https://prometheus-community.github.io/helm-charts"
@@ -106,7 +114,7 @@ def check_platform(env, config):
             args += ["--set-string", "service.loadBalancerIP="+config["ingress_ip"]]
         if stack or chart == "base":
             args.append("--include-crds")
-        objects = [d for d in yaml.safe_load_all(run(*args)) if d]
+        objects = [d for d in yaml.load_all(run(*args), Loader=ChartLoader) if d]
         assert objects
         if stack:
             crds = {d["spec"]["names"]["kind"] for d in objects if d["kind"] == "CustomResourceDefinition"}
