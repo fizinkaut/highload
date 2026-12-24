@@ -1,0 +1,13 @@
+autoscaleEnabled: false
+replicaCount: 1
+resources:
+  requests: {cpu: 200m, memory: 256Mi}
+meshConfig:
+  enablePrometheusMerge: false
+  defaultConfig:
+    holdApplicationUntilProxyStarts: true
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: DoNotSchedule
+    labelSelector: {matchLabels: {app: istiod}}

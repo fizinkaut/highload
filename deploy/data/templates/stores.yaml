@@ -1,0 +1,169 @@
+{{- $seeds := list -}}
+{{- $voters := list -}}
+{{- range $i, $zone := .Values.zones -}}
+{{- $seeds = append $seeds (printf "crdb-%d-0.crdb.data.svc.cluster.local:26257" $i) -}}
+{{- $voters = append $voters (printf "%d@kafka-%d.kafka.data.svc.cluster.local:9093" $i $i) -}}
+{{- end -}}
+apiVersion: v1
+kind: Service
+metadata: {name: crdb}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {app: crdb}
+  ports:
+    - {name: sql, port: 26257}
+{{ range $i, $zone := .Values.zones }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: crdb-{{ $i }}}
+spec:
+  serviceName: crdb
+  replicas: {{ $.Values.dbReplicasPerZone }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {app: crdb, shard: "z{{ $i }}"}
+  template:
+    metadata:
+      labels: {app: crdb, shard: "z{{ $i }}"}
+    spec:
+      {{- if gt (int $.Values.rf) 1 }}
+      serviceAccountName: {{ default "crdb-backup" $.Values.crdbServiceAccount | quote }}
+      {{- end }}
+      nodeSelector: {topology.kubernetes.io/zone: {{ $zone }}}
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector: {matchLabels: {app: crdb}}
+              topologyKey: kubernetes.io/hostname
+      terminationGracePeriodSeconds: 120
+      containers:
+        - name: cockroach
+          image: cockroachdb/cockroach:v25.2.3
+          command: [/cockroach/cockroach]
+          args:
+            - {{ if eq (int $.Values.rf) 1 }}start-single-node{{ else }}start{{ end }}
+            - --certs-dir=/certs
+            - --store=/data/store
+            - --advertise-addr=$(POD_NAME).crdb.data.svc.cluster.local:26257
+            - --locality=region={{ regexReplaceAll "-[a-z]$" $zone "" }},zone={{ $zone }}
+            - --cache=25%
+            - --max-sql-memory=25%
+            {{- if gt (int $.Values.rf) 1 }}
+            - --join={{ join "," $seeds }}
+            {{- end }}
+          env:
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+          ports:
+            - {name: sql, containerPort: 26257}
+            - {name: admin, containerPort: 8080}
+          readinessProbe:
+            httpGet: {scheme: HTTPS, path: "/health?ready=1", port: admin}
+          resources:
+            requests: {cpu: {{ $.Values.dbCPU | quote }}, memory: {{ $.Values.dbMemory }}}
+            limits: {memory: {{ $.Values.dbMemory }}}
+          volumeMounts:
+            - {name: store, mountPath: /data}
+            - {name: certs, mountPath: /certs, readOnly: true}
+      volumes:
+        - name: certs
+          secret: {secretName: crdb-node, defaultMode: 0400}
+  volumeClaimTemplates:
+    - metadata: {name: store}
+      spec:
+        storageClassName: standard-rwo
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: {{ $.Values.dbSize }}}}
+{{ end }}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: kafka}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {app: kafka}
+  ports:
+    - {name: broker, port: 9092}
+    - {name: controller, port: 9093}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: kafka}
+spec:
+  serviceName: kafka
+  replicas: {{ .Values.rf }}
+  podManagementPolicy: Parallel
+  selector: {matchLabels: {app: kafka}}
+  template:
+    metadata:
+      labels: {app: kafka}
+    spec:
+      securityContext: {fsGroup: 1000}
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector: {matchLabels: {app: kafka}}
+              topologyKey: topology.kubernetes.io/zone
+      terminationGracePeriodSeconds: 90
+      containers:
+        - name: broker
+          image: apache/kafka:3.9.1
+          command: ["/bin/bash", "-ec"]
+          args:
+            - |
+              export KAFKA_NODE_ID="${HOSTNAME##*-}"
+              export KAFKA_ADVERTISED_LISTENERS="SSL://${HOSTNAME}.kafka.data.svc.cluster.local:9092"
+              exec /etc/kafka/docker/run
+          ports:
+            - {name: broker, containerPort: 9092}
+            - {name: controller, containerPort: 9093}
+          envFrom:
+            - secretRef: {name: kafka-config}
+          env:
+            - {name: KAFKA_PROCESS_ROLES, value: "broker,controller"}
+            - {name: KAFKA_CONTROLLER_QUORUM_VOTERS, value: {{ join "," $voters | quote }}}
+            - {name: KAFKA_LISTENERS, value: "SSL://:9092,CONTROLLER://:9093"}
+            - {name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP, value: "SSL:SSL,CONTROLLER:SSL"}
+            - {name: KAFKA_CONTROLLER_LISTENER_NAMES, value: CONTROLLER}
+            - {name: KAFKA_INTER_BROKER_LISTENER_NAME, value: SSL}
+            - {name: KAFKA_SSL_CLIENT_AUTH, value: required}
+            - {name: KAFKA_LOG_DIRS, value: /var/lib/kafka/data/logs}
+            - {name: KAFKA_DEFAULT_REPLICATION_FACTOR, value: {{ .Values.rf | quote }}}
+            - {name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR, value: {{ .Values.rf | quote }}}
+            - {name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR, value: {{ .Values.rf | quote }}}
+            - {name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR, value: {{ .Values.minISR | quote }}}
+            - {name: KAFKA_MIN_INSYNC_REPLICAS, value: {{ .Values.minISR | quote }}}
+            - {name: KAFKA_AUTO_CREATE_TOPICS_ENABLE, value: "false"}
+            - {name: KAFKA_UNCLEAN_LEADER_ELECTION_ENABLE, value: "false"}
+            - {name: KAFKA_HEAP_OPTS, value: "{{ if eq (int .Values.rf) 1 }}-Xms256m -Xmx512m{{ else }}-Xms4g -Xmx4g{{ end }}"}
+          readinessProbe:
+            tcpSocket: {port: broker}
+          resources:
+            requests: {cpu: {{ .Values.kafkaCPU | quote }}, memory: {{ .Values.kafkaMemory }}}
+            limits: {memory: {{ .Values.kafkaMemory }}}
+          volumeMounts:
+            - {name: log, mountPath: /var/lib/kafka/data}
+            - {name: certificates, mountPath: /etc/kafka/secrets, readOnly: true}
+      volumes:
+        - name: certificates
+          secret: {secretName: kafka-tls}
+  volumeClaimTemplates:
+    - metadata: {name: log}
+      spec:
+        storageClassName: standard-rwo
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: {{ .Values.kafkaSize }}}}
+{{ if gt (int .Values.rf) 1 }}
+{{ range $app := list "crdb" "kafka" }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: {{ $app }}}
+spec:
+  maxUnavailable: 1
+  selector: {matchLabels: {app: {{ $app }}}}
+{{ end }}
+{{ end }}

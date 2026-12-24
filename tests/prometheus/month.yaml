@@ -1,0 +1,54 @@
+rule_files: [chess-move.yaml]
+# Hourly samples keep the full 30-day regression test small.
+evaluation_interval: 1h
+tests:
+  - name: 30 days of fast 200 responses
+    interval: 1h
+    input_series:
+      - series: &requests 'istio_requests_total{reporter="source",scenario="s1",job="chess-edge",response_code="200"}'
+        values: '0+100x720'
+      - series: &fast 'istio_request_duration_milliseconds_bucket{reporter="source",scenario="s1",job="chess-edge",response_code="200",le="100.0"}'
+        values: '0+100x720'
+    promql_expr_test:
+      - expr: chess:s1_latency_bad:ratio30d
+        eval_time: 30d
+        exp_samples:
+          - {labels: 'chess:s1_latency_bad:ratio30d{}', value: 0}
+      - expr: chess:s1_availability_bad:ratio30d
+        eval_time: 30d
+        exp_samples:
+          - {labels: 'chess:s1_availability_bad:ratio30d{}', value: 0}
+
+  - name: quarter of the responses exceed 100 ms
+    interval: 1h
+    input_series:
+      - series: *requests
+        values: '0+100x720'
+      - series: *fast
+        values: '0+75x720'
+    promql_expr_test:
+      - expr: chess:s1_latency_bad:ratio30d
+        eval_time: 30d
+        exp_samples:
+          - {labels: 'chess:s1_latency_bad:ratio30d{}', value: 0.25}
+
+  - name: fast 503 responses consume both monthly budgets
+    interval: 1h
+    input_series:
+      - series: *requests
+        values: '0+700x720'
+      - series: *fast
+        values: '0+700x720'
+      - series: 'istio_requests_total{reporter="source",scenario="s1",job="chess-edge",response_code="503"}'
+        values: '0+100x720'
+      - series: 'istio_request_duration_milliseconds_bucket{reporter="source",scenario="s1",job="chess-edge",response_code="503",le="100.0"}'
+        values: '0+100x720'
+    promql_expr_test:
+      - expr: chess:s1_availability_bad:ratio30d
+        eval_time: 30d
+        exp_samples:
+          - {labels: 'chess:s1_availability_bad:ratio30d{}', value: 0.125}
+      - expr: chess:s1_latency_bad:ratio30d
+        eval_time: 30d
+        exp_samples:
+          - {labels: 'chess:s1_latency_bad:ratio30d{}', value: 0.125}

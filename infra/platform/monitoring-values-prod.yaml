@@ -1,0 +1,41 @@
+crds: {enabled: true}
+defaultRules: {create: false}
+grafana: {enabled: false}
+alertmanager: {enabled: false}
+nodeExporter: {enabled: false}
+kubeStateMetrics: {enabled: false}
+prometheusOperator:
+  enabled: true
+  admissionWebhooks: {enabled: false}
+  tls: {enabled: false}
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+  prometheusConfigReloader:
+    resources:
+      requests: {cpu: 50m, memory: 64Mi}
+prometheus:
+  enabled: true
+  prometheusSpec:
+    replicas: 2
+    retention: 35d
+    scrapeInterval: 30s
+    evaluationInterval: 30s
+    resources:
+      requests: {cpu: 1800m, memory: 7Gi}
+    podMonitorSelector: {matchLabels: {stack: chess}}
+    serviceMonitorSelector: {matchLabels: {stack: chess}}
+    ruleSelector: {matchLabels: {stack: chess}}
+    podMonitorNamespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+    serviceMonitorNamespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+    ruleNamespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+    alertingEndpoints:
+      - {name: alertmanager, namespace: monitoring, port: web, apiVersion: v2}
+    podAntiAffinity: hard
+    podAntiAffinityTopologyKey: topology.kubernetes.io/zone
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: standard-rwo
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests: {storage: 200Gi}

@@ -1,0 +1,72 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: chess-move
+  namespace: monitoring
+  labels: {stack: chess}
+spec:
+  groups:
+    - name: chess.s1.5m
+      interval: 30s
+      rules:
+        - record: chess:s1_availability_bad:ratio5m
+          expr: |
+            clamp(
+              1 - ((sum(increase(istio_requests_total{reporter="source",scenario="s1",job="chess-edge",response_code=~"2..|400|401|403|404|409"}[5m])) or vector(0)) / sum(increase(istio_requests_total{reporter="source",scenario="s1",job="chess-edge"}[5m]))),
+              0, 1
+            ) and (sum(increase(istio_requests_total{reporter="source",scenario="s1",job="chess-edge"}[5m])) > 0)
+        - record: chess:s1_latency_bad:ratio5m
+          expr: |
+            clamp(
+              1 - ((sum(increase(istio_request_duration_milliseconds_bucket{reporter="source",scenario="s1",job="chess-edge",le="100.0",response_code=~"2..|400|401|403|404|409"}[5m])) or vector(0)) / sum(increase(istio_requests_total{reporter="source",scenario="s1",job="chess-edge"}[5m]))),
+              0, 1
+            ) and (sum(increase(istio_requests_total{reporter="source",scenario="s1",job="chess-edge"}[5m])) > 0)
+    - name: chess.s1.1h
+      interval: 30s
+      rules:
+        - record: chess:s1_availability_bad:ratio1h
+          expr: |
+            clamp(
+              1 - ((sum(increase(istio_requests_total{reporter="source",scenario="s1",job="chess-edge",response_code=~"2..|400|401|403|404|409"}[1h])) or vector(0)) / sum(increase(istio_requests_total{reporter="source",scenario="s1",job="chess-edge"}[1h]))),
+              0, 1
+            ) and (sum(increase(istio_requests_total{reporter="source",scenario="s1",job="chess-edge"}[1h])) > 0)
+        - record: chess:s1_latency_bad:ratio1h
+          expr: |
+            clamp(
+              1 - ((sum(increase(istio_request_duration_milliseconds_bucket{reporter="source",scenario="s1",job="chess-edge",le="100.0",response_code=~"2..|400|401|403|404|409"}[1h])) or vector(0)) / sum(increase(istio_requests_total{reporter="source",scenario="s1",job="chess-edge"}[1h]))),
+              0, 1
+            ) and (sum(increase(istio_requests_total{reporter="source",scenario="s1",job="chess-edge"}[1h])) > 0)
+    - name: chess.s1.30d
+      interval: 1h
+      rules:
+        - record: chess:s1_availability_bad:ratio30d
+          expr: |
+            clamp(
+              1 - ((sum(increase(istio_requests_total{reporter="source",scenario="s1",job="chess-edge",response_code=~"2..|400|401|403|404|409"}[30d])) or vector(0)) / sum(increase(istio_requests_total{reporter="source",scenario="s1",job="chess-edge"}[30d]))),
+              0, 1
+            ) and (sum(increase(istio_requests_total{reporter="source",scenario="s1",job="chess-edge"}[30d])) > 0)
+        - record: chess:s1_latency_bad:ratio30d
+          expr: |
+            clamp(
+              1 - ((sum(increase(istio_request_duration_milliseconds_bucket{reporter="source",scenario="s1",job="chess-edge",le="100.0",response_code=~"2..|400|401|403|404|409"}[30d])) or vector(0)) / sum(increase(istio_requests_total{reporter="source",scenario="s1",job="chess-edge"}[30d]))),
+              0, 1
+            ) and (sum(increase(istio_requests_total{reporter="source",scenario="s1",job="chess-edge"}[30d])) > 0)
+    - name: chess.s1.burn
+      interval: 30s
+      rules:
+        - alert: ChessMoveAvailabilityFastBurn
+          expr: |
+            (chess:s1_availability_bad:ratio1h > 14.4 * 0.0001)
+            and (chess:s1_availability_bad:ratio5m > 14.4 * 0.0001)
+          labels: {severity: page, scenario: s1}
+          annotations:
+            summary: "S1 · ход игрока — ошибки обработки команд"
+            description: "Бюджет доступности расходуется быстрее нормы более чем в 14,4 раза за 1 ч и за 5 мин. Доля нарушений за час — {{ $value | humanizePercentage }}. Проверьте шлюз, RPC SubmitMove и транзакцию ApplyMove."
+        - alert: ChessMoveLatencyFastBurn
+          expr: |
+            (chess:s1_latency_bad:ratio1h > 14.4 * 0.01)
+            and (chess:s1_latency_bad:ratio5m > 14.4 * 0.01)
+          labels: {severity: page, scenario: s1}
+          annotations:
+            summary: "S1 · ход игрока — нарушен порог 100 мс"
+            description: "Бюджет задержки расходуется быстрее нормы более чем в 14,4 раза за 1 ч и за 5 мин. Доля нарушений за час — {{ $value | humanizePercentage }}. Проверьте шлюз, RPC SubmitMove и транзакцию ApplyMove."

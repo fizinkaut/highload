@@ -1,0 +1,61 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: chess-edge
+  namespace: monitoring
+  labels: {stack: chess}
+spec:
+  namespaceSelector: {matchNames: [istio-ingress]}
+  selector: {matchLabels: {istio: ingressgateway}}
+  podMetricsEndpoints:
+    - port: http-envoy-prom
+      scheme: http
+      path: /stats/prometheus
+      interval: 15s
+      scrapeTimeout: 10s
+      relabelings:
+        - {targetLabel: job, replacement: chess-edge}
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          regex: 'istio_requests_total|istio_request_duration_milliseconds_(bucket|sum|count)|istio_tcp_connections_(opened|closed)_total|envoy_cluster_upstream_rq_pending_overflow'
+          action: keep
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: chess-apps
+  namespace: monitoring
+  labels: {stack: chess}
+spec:
+  namespaceSelector: {matchNames: [chess]}
+  selector: {matchLabels: {chess.io/observe: "true"}}
+  podMetricsEndpoints:
+    - port: metrics
+      scheme: http
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s
+      relabelings:
+        - {targetLabel: job, replacement: chess-apps}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: chess-proxies
+  namespace: monitoring
+  labels: {stack: chess}
+spec:
+  namespaceSelector: {matchNames: [chess]}
+  selector: {matchLabels: {chess.io/observe: "true"}}
+  podMetricsEndpoints:
+    - port: http-envoy-prom
+      scheme: http
+      path: /stats/prometheus
+      interval: 15s
+      scrapeTimeout: 10s
+      relabelings:
+        - {targetLabel: job, replacement: chess-proxies}
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          regex: 'istio_requests_total|istio_request_duration_milliseconds_(bucket|sum|count)|istio_tcp_connections_(opened|closed)_total|envoy_cluster_upstream_rq_pending_overflow'
+          action: keep

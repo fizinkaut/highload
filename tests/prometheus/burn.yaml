@@ -1,0 +1,222 @@
+rule_files: [chess-move.yaml]
+evaluation_interval: 30s
+group_eval_order: [chess.s1.5m, chess.s1.1h, chess.s1.30d, chess.s1.burn]
+
+tests:
+  - name: all 200 responses at or below 100 ms
+    interval: 15s
+    input_series:
+      - series: &requests 'istio_requests_total{reporter="source",scenario="s1",job="chess-edge",response_code="200"}'
+        values: '0+100x240'
+      - series: &fast 'istio_request_duration_milliseconds_bucket{reporter="source",scenario="s1",job="chess-edge",response_code="200",le="100.0"}'
+        values: '0+100x240'
+    promql_expr_test:
+      - expr: chess:s1_latency_bad:ratio5m
+        eval_time: 1h
+        exp_samples:
+          - {labels: 'chess:s1_latency_bad:ratio5m{}', value: 0}
+      - expr: chess:s1_latency_bad:ratio1h
+        eval_time: 1h
+        exp_samples:
+          - {labels: 'chess:s1_latency_bad:ratio1h{}', value: 0}
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: ChessMoveLatencyFastBurn
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: ChessMoveAvailabilityFastBurn
+        exp_alerts: []
+
+  - name: one in four successful responses is slow for an hour
+    interval: 15s
+    input_series:
+      - series: *requests
+        values: '0+100x240'
+      - series: *fast
+        values: '0+75x240'
+    promql_expr_test:
+      - expr: chess:s1_latency_bad:ratio5m
+        eval_time: 1h
+        exp_samples:
+          - {labels: 'chess:s1_latency_bad:ratio5m{}', value: 0.25}
+      - expr: chess:s1_latency_bad:ratio1h
+        eval_time: 1h
+        exp_samples:
+          - {labels: 'chess:s1_latency_bad:ratio1h{}', value: 0.25}
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: ChessMoveLatencyFastBurn
+        exp_alerts:
+          - exp_labels: {severity: page, scenario: s1}
+            exp_annotations:
+              summary: "S1 · ход игрока — нарушен порог 100 мс"
+              description: "Бюджет задержки расходуется быстрее нормы более чем в 14,4 раза за 1 ч и за 5 мин. Доля нарушений за час — 25%. Проверьте шлюз, RPC SubmitMove и транзакцию ApplyMove."
+      - eval_time: 1h
+        alertname: ChessMoveAvailabilityFastBurn
+        exp_alerts: []
+
+  - name: only the last five minutes are slow
+    interval: 15s
+    input_series:
+      - series: *requests
+        values: '0+100x240'
+      - series: *fast
+        values: '0+100x220 22000+0x19'
+    promql_expr_test:
+      - expr: chess:s1_latency_bad:ratio5m
+        eval_time: 1h
+        exp_samples:
+          - {labels: 'chess:s1_latency_bad:ratio5m{}', value: 1}
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: ChessMoveLatencyFastBurn
+        exp_alerts: []
+
+  - name: fast again after 55 minutes of slow responses
+    interval: 15s
+    input_series:
+      - series: *requests
+        values: '0+100x240'
+      - series: *fast
+        values: '0+0x220 100+100x19'
+    promql_expr_test:
+      - expr: chess:s1_latency_bad:ratio5m
+        eval_time: 1h
+        exp_samples:
+          - {labels: 'chess:s1_latency_bad:ratio5m{}', value: 0}
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: ChessMoveLatencyFastBurn
+        exp_alerts: []
+
+  - name: idle counters do not create a latency violation
+    interval: 15s
+    input_series:
+      - series: *requests
+        values: '100+0x240'
+      - series: *fast
+        values: '100+0x240'
+    promql_expr_test:
+      - expr: chess:s1_latency_bad:ratio1h
+        eval_time: 1h
+        exp_samples: []
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: ChessMoveLatencyFastBurn
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: ChessMoveAvailabilityFastBurn
+        exp_alerts: []
+
+  - name: fast 503 responses burn availability but stay below the latency alert threshold
+    interval: 15s
+    input_series:
+      - series: *requests
+        values: '0+700x240'
+      - series: *fast
+        values: '0+700x240'
+      - series: &unavailable 'istio_requests_total{reporter="source",scenario="s1",job="chess-edge",response_code="503"}'
+        values: '0+100x240'
+      - series: 'istio_request_duration_milliseconds_bucket{reporter="source",scenario="s1",job="chess-edge",response_code="503",le="100.0"}'
+        values: '0+100x240'
+    promql_expr_test:
+      - expr: chess:s1_availability_bad:ratio5m
+        eval_time: 1h
+        exp_samples:
+          - {labels: 'chess:s1_availability_bad:ratio5m{}', value: 0.125}
+      - expr: chess:s1_latency_bad:ratio5m
+        eval_time: 1h
+        exp_samples:
+          - {labels: 'chess:s1_latency_bad:ratio5m{}', value: 0.125}
+      - expr: chess:s1_availability_bad:ratio1h
+        eval_time: 1h
+        exp_samples:
+          - {labels: 'chess:s1_availability_bad:ratio1h{}', value: 0.125}
+      - expr: chess:s1_latency_bad:ratio1h
+        eval_time: 1h
+        exp_samples:
+          - {labels: 'chess:s1_latency_bad:ratio1h{}', value: 0.125}
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: ChessMoveAvailabilityFastBurn
+        exp_alerts:
+          - exp_labels: {severity: page, scenario: s1}
+            exp_annotations:
+              summary: "S1 · ход игрока — ошибки обработки команд"
+              description: "Бюджет доступности расходуется быстрее нормы более чем в 14,4 раза за 1 ч и за 5 мин. Доля нарушений за час — 12.5%. Проверьте шлюз, RPC SubmitMove и транзакцию ApplyMove."
+      - eval_time: 1h
+        alertname: ChessMoveLatencyFastBurn
+        exp_alerts: []
+
+  - name: contractual 409 is valid and unrelated failures do not enter the S1 denominator
+    interval: 15s
+    input_series:
+      - series: 'istio_requests_total{reporter="source",scenario="s1",job="chess-edge",response_code="409"}'
+        values: '0+100x240'
+      - series: 'istio_request_duration_milliseconds_bucket{reporter="source",scenario="s1",job="chess-edge",response_code="409",le="100.0"}'
+        values: '0+100x240'
+      - series: 'istio_requests_total{reporter="source",scenario="other",job="chess-edge",response_code="500"}'
+        values: '0+500x240'
+      - series: 'istio_requests_total{reporter="destination",scenario="s1",job="chess-edge",response_code="500"}'
+        values: '0+500x240'
+      - series: 'istio_requests_total{reporter="source",scenario="s1",job="chess-proxies",response_code="500"}'
+        values: '0+500x240'
+    promql_expr_test:
+      - expr: chess:s1_availability_bad:ratio5m
+        eval_time: 1h
+        exp_samples:
+          - {labels: 'chess:s1_availability_bad:ratio5m{}', value: 0}
+      - expr: chess:s1_latency_bad:ratio5m
+        eval_time: 1h
+        exp_samples:
+          - {labels: 'chess:s1_latency_bad:ratio5m{}', value: 0}
+      - expr: chess:s1_availability_bad:ratio1h
+        eval_time: 1h
+        exp_samples:
+          - {labels: 'chess:s1_availability_bad:ratio1h{}', value: 0}
+      - expr: chess:s1_latency_bad:ratio1h
+        eval_time: 1h
+        exp_samples:
+          - {labels: 'chess:s1_latency_bad:ratio1h{}', value: 0}
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: ChessMoveAvailabilityFastBurn
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: ChessMoveLatencyFastBurn
+        exp_alerts: []
+
+  # 1 in 128 failed requests for 5 minutes: 0.78125% over 5m, about 0.065% over 1h.
+  - name: availability threshold exceeded only in the short window
+    interval: 15s
+    input_series:
+      - series: *requests
+        values: '0+128x220 28287+127x19'
+      - series: *fast
+        values: '0+128x220 28287+127x19'
+      - series: *unavailable
+        values: '0+0x220 1+1x19'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: ChessMoveAvailabilityFastBurn
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: ChessMoveLatencyFastBurn
+        exp_alerts: []
+
+  - name: availability threshold exceeded only in the long window
+    interval: 15s
+    input_series:
+      - series: *requests
+        values: '0+127x220 28068+128x19'
+      - series: *fast
+        values: '0+127x220 28068+128x19'
+      - series: *unavailable
+        values: '0+1x220 220+0x19'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: ChessMoveAvailabilityFastBurn
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: ChessMoveLatencyFastBurn
+        exp_alerts: []

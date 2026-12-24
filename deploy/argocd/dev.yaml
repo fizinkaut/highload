@@ -1,0 +1,311 @@
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "AppProject",
+  "metadata": {
+    "name": "chess-dev",
+    "namespace": "argocd"
+  },
+  "spec": {
+    "sourceRepos": [
+      "https://github.com/fizinkaut/highload.git"
+    ],
+    "destinations": [
+      {
+        "namespace": "chess",
+        "server": "https://gke-dev.example.com"
+      }
+    ],
+    "clusterResourceWhitelist": [],
+    "namespaceResourceWhitelist": [
+      {
+        "group": "apps",
+        "kind": "Deployment"
+      },
+      {
+        "group": "",
+        "kind": "Service"
+      },
+      {
+        "group": "networking.istio.io",
+        "kind": "Gateway"
+      },
+      {
+        "group": "networking.istio.io",
+        "kind": "VirtualService"
+      },
+      {
+        "group": "networking.istio.io",
+        "kind": "DestinationRule"
+      },
+      {
+        "group": "security.istio.io",
+        "kind": "PeerAuthentication"
+      }
+    ]
+  }
+}
+---
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "Application",
+  "metadata": {
+    "name": "chess-dev",
+    "namespace": "argocd"
+  },
+  "spec": {
+    "project": "chess-dev",
+    "source": {
+      "repoURL": "https://github.com/fizinkaut/highload.git",
+      "targetRevision": "main",
+      "path": "deploy/chess",
+      "helm": {
+        "releaseName": "chess",
+        "valueFiles": [
+          "values-dev.yaml"
+        ]
+      }
+    },
+    "destination": {
+      "namespace": "chess",
+      "server": "https://gke-dev.example.com"
+    },
+    "syncPolicy": {
+      "automated": {
+        "prune": true,
+        "selfHeal": true,
+        "allowEmpty": false
+      },
+      "syncOptions": [
+        "FailOnSharedResource=true"
+      ]
+    }
+  }
+}
+---
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "AppProject",
+  "metadata": {
+    "name": "data-dev",
+    "namespace": "argocd"
+  },
+  "spec": {
+    "sourceRepos": [
+      "https://github.com/fizinkaut/highload.git"
+    ],
+    "destinations": [
+      {
+        "namespace": "data",
+        "server": "https://gke-dev.example.com"
+      }
+    ],
+    "clusterResourceWhitelist": [],
+    "namespaceResourceWhitelist": [
+      {
+        "group": "apps",
+        "kind": "StatefulSet"
+      },
+      {
+        "group": "",
+        "kind": "Service"
+      }
+    ]
+  }
+}
+---
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "Application",
+  "metadata": {
+    "name": "data-dev",
+    "namespace": "argocd"
+  },
+  "spec": {
+    "project": "data-dev",
+    "source": {
+      "repoURL": "https://github.com/fizinkaut/highload.git",
+      "targetRevision": "main",
+      "path": "deploy/data",
+      "helm": {
+        "releaseName": "data",
+        "valueFiles": [
+          "values-dev.yaml"
+        ]
+      }
+    },
+    "destination": {
+      "namespace": "data",
+      "server": "https://gke-dev.example.com"
+    },
+    "syncPolicy": {
+      "automated": {
+        "prune": true,
+        "selfHeal": true,
+        "allowEmpty": false
+      },
+      "syncOptions": [
+        "FailOnSharedResource=true"
+      ]
+    }
+  }
+}
+---
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "AppProject",
+  "metadata": {
+    "name": "monitoring-dev",
+    "namespace": "argocd"
+  },
+  "spec": {
+    "sourceRepos": [
+      "https://github.com/fizinkaut/highload.git"
+    ],
+    "destinations": [
+      {
+        "namespace": "monitoring",
+        "server": "https://gke-dev.example.com"
+      }
+    ],
+    "clusterResourceWhitelist": [],
+    "namespaceResourceWhitelist": [
+      {
+        "group": "monitoring.coreos.com",
+        "kind": "PodMonitor"
+      },
+      {
+        "group": "monitoring.coreos.com",
+        "kind": "PrometheusRule"
+      }
+    ]
+  }
+}
+---
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "Application",
+  "metadata": {
+    "name": "scrape-dev",
+    "namespace": "argocd"
+  },
+  "spec": {
+    "project": "monitoring-dev",
+    "source": {
+      "repoURL": "https://github.com/fizinkaut/highload.git",
+      "targetRevision": "main",
+      "path": "monitoring/scrape",
+      "directory": {
+        "recurse": false
+      }
+    },
+    "destination": {
+      "namespace": "monitoring",
+      "server": "https://gke-dev.example.com"
+    },
+    "syncPolicy": {
+      "automated": {
+        "prune": true,
+        "selfHeal": true,
+        "allowEmpty": false
+      },
+      "syncOptions": [
+        "FailOnSharedResource=true"
+      ]
+    }
+  }
+}
+---
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "Application",
+  "metadata": {
+    "name": "rules-dev",
+    "namespace": "argocd"
+  },
+  "spec": {
+    "project": "monitoring-dev",
+    "source": {
+      "repoURL": "https://github.com/fizinkaut/highload.git",
+      "targetRevision": "main",
+      "path": "monitoring/rules",
+      "directory": {
+        "recurse": false
+      }
+    },
+    "destination": {
+      "namespace": "monitoring",
+      "server": "https://gke-dev.example.com"
+    },
+    "syncPolicy": {
+      "automated": {
+        "prune": true,
+        "selfHeal": true,
+        "allowEmpty": false
+      },
+      "syncOptions": [
+        "FailOnSharedResource=true"
+      ]
+    }
+  }
+}
+---
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "AppProject",
+  "metadata": {
+    "name": "istio-ingress-dev",
+    "namespace": "argocd"
+  },
+  "spec": {
+    "sourceRepos": [
+      "https://github.com/fizinkaut/highload.git"
+    ],
+    "destinations": [
+      {
+        "namespace": "istio-ingress",
+        "server": "https://gke-dev.example.com"
+      }
+    ],
+    "clusterResourceWhitelist": [],
+    "namespaceResourceWhitelist": [
+      {
+        "group": "telemetry.istio.io",
+        "kind": "Telemetry"
+      }
+    ]
+  }
+}
+---
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "Application",
+  "metadata": {
+    "name": "edge-dev",
+    "namespace": "argocd"
+  },
+  "spec": {
+    "project": "istio-ingress-dev",
+    "source": {
+      "repoURL": "https://github.com/fizinkaut/highload.git",
+      "targetRevision": "main",
+      "path": "monitoring/edge",
+      "directory": {
+        "recurse": false
+      }
+    },
+    "destination": {
+      "namespace": "istio-ingress",
+      "server": "https://gke-dev.example.com"
+    },
+    "syncPolicy": {
+      "automated": {
+        "prune": true,
+        "selfHeal": true,
+        "allowEmpty": false
+      },
+      "syncOptions": [
+        "FailOnSharedResource=true"
+      ]
+    }
+  }
+}

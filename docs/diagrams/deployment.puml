@@ -1,0 +1,49 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/v2.12.0/C4_Deployment.puml
+LAYOUT_TOP_DOWN()
+title Онлайн-шахматы · prod · региональная площадка
+Person(client, "Игрок или зритель", "Браузер или мобильное приложение")
+Deployment_Node(gcp, "Google Cloud · europe-west4", "VPC chess-prod") {
+  Container_Ext(lb, "Публичный балансировщик", "GKE Service LoadBalancer", "Управляемый L4, TCP 443")
+  Deployment_Node(cluster, "chess-prod", "GKE Standard · управляемая плоскость управления") {
+    Deployment_Node(zone, "Одна из трёх зон a, b, c", "20 × n2-standard-32 на зону") {
+      Deployment_Node(edge, "istio-ingress / istio-system", "Kubernetes") {
+        Container(ing, "istio-ingressgateway × 5", "Envoy", "TLS, маршрутизация, SLI")
+        Container(pilot, "istiod × 1", "Istio", "xDS и сертификаты")
+      }
+      Deployment_Node(apps, "chess", "Каждый под с istio-proxy") {
+        Container(gw, "gateway × 8–12", "Go", "HTTP, SSE, проверка JWT")
+        Container(play, "play-service × 8", "Go", "Ходы, подбор, расчёт рейтинга")
+        Container(view, "view-service × 8", "Go", "Подписки, реплеи, анализ")
+        Container(worker, "analyzer × 32", "C++ / Stockfish", "Задачи анализа")
+      }
+      Deployment_Node(storage, "data", "Самостоятельное размещение · GCE PD CSI") {
+        ContainerDb(db, "chess-db × 16", "CockroachDB · 48 TiB на узел", "Партии, билеты, outbox, оценки")
+        ContainerQueue(queue, "Kafka × 1", "KRaft · 2 TiB", "game-moves и analysis-jobs")
+      }
+    }
+    Deployment_Node(metrics, "monitoring · всего на кластер", "Две разные зоны") {
+      ContainerDb(prom, "Prometheus × 2", "Operator · по 200 GiB", "SLI и алерты")
+    }
+  }
+}
+Deployment_Node(dr, "Google Cloud · europe-west1", "Вне основного региона") {
+  ContainerDb(copies, "Архив и резервные копии chess", "GCS Standard", "Полная копия еженедельно, дельты каждый час")
+}
+Rel(db, copies, "Асинхронный BACKUP", "HTTPS, Workload Identity")
+Rel(client, lb, "HTTPS и SSE", "443")
+Rel(lb, ing, "Передача TLS", "TCP")
+Rel(ing, gw, "Маршруты S1–S4", "mTLS")
+Rel(gw, play, "Игровые команды", "gRPC")
+Rel(gw, view, "Потоки и архив", "gRPC")
+Rel(play, db, "Транзакции", "SQL/TLS")
+Rel(view, db, "Чтение и задания", "SQL/TLS")
+Rel(worker, db, "Партия и оценки", "SQL/TLS")
+Rel(db, queue, "CDC", "Kafka/TLS")
+Rel(queue, play, "Финалы")
+Rel(queue, view, "События партий")
+Rel(queue, worker, "Задания")
+Rel(prom, ing, "Метрики входа", "15090")
+Rel(prom, gw, "Все приложения и прокси", "9091, 15090")
+SHOW_LEGEND()
+@enduml

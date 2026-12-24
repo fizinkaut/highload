@@ -1,0 +1,76 @@
+{
+  "global": {
+    "environment": "prod",
+    "host": "prod.chess.example.com",
+    "db": "crdb.data.svc.cluster.local:26257",
+    "brokers": "kafka.data.svc.cluster.local:9092"
+  },
+  "gateway": {
+    "replicas": 24,
+    "image": "registry.example.com/chess/gateway:1.0.0",
+    "port": 8080,
+    "resources": {
+      "requests": {
+        "cpu": "4",
+        "memory": "8Gi"
+      },
+      "limits": {
+        "cpu": "6",
+        "memory": "12Gi"
+      }
+    },
+    "autoscale": true,
+    "pdb": true
+  },
+  "play-service": {
+    "replicas": 24,
+    "image": "registry.example.com/chess/play-service:1.0.0",
+    "port": 9090,
+    "resources": {
+      "requests": {
+        "cpu": "4",
+        "memory": "8Gi"
+      },
+      "limits": {
+        "cpu": "6",
+        "memory": "12Gi"
+      }
+    },
+    "autoscale": false,
+    "pdb": true
+  },
+  "view-service": {
+    "replicas": 24,
+    "image": "registry.example.com/chess/view-service:1.0.0",
+    "port": 9090,
+    "resources": {
+      "requests": {
+        "cpu": "4",
+        "memory": "8Gi"
+      },
+      "limits": {
+        "cpu": "6",
+        "memory": "12Gi"
+      }
+    },
+    "autoscale": false,
+    "pdb": true
+  },
+  "analyzer": {
+    "replicas": 96,
+    "image": "registry.example.com/chess/analyzer:1.0.0",
+    "port": 0,
+    "resources": {
+      "requests": {
+        "cpu": "4",
+        "memory": "4Gi"
+      },
+      "limits": {
+        "cpu": "6",
+        "memory": "6Gi"
+      }
+    },
+    "autoscale": false,
+    "pdb": true
+  }
+}

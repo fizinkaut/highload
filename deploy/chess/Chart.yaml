@@ -1,0 +1,17 @@
+apiVersion: v2
+name: chess
+version: 1.0.0
+type: application
+dependencies:
+  - name: gateway
+    version: 1.0.0
+    repository: ""
+  - name: play-service
+    version: 1.0.0
+    repository: ""
+  - name: view-service
+    version: 1.0.0
+    repository: ""
+  - name: analyzer
+    version: 1.0.0
+    repository: ""

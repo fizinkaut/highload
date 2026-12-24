@@ -1,0 +1,22 @@
+apiVersion: telemetry.istio.io/v1
+kind: Telemetry
+metadata:
+  name: chess-scenario
+  namespace: istio-ingress
+spec:
+  selector: {matchLabels: {istio: ingressgateway}}
+  metrics:
+    - providers: [{name: prometheus}]
+      overrides:
+        - match: {metric: REQUEST_COUNT, mode: CLIENT}
+          tagOverrides:
+            scenario:
+              operation: UPSERT
+              value: >-
+                request.method == 'POST' && request.url_path.matches('^/games/[^/]+/moves$') ? 's1' : 'other'
+        - match: {metric: REQUEST_DURATION, mode: CLIENT}
+          tagOverrides:
+            scenario:
+              operation: UPSERT
+              value: >-
+                request.method == 'POST' && request.url_path.matches('^/games/[^/]+/moves$') ? 's1' : 'other'

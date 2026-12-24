@@ -1,0 +1,185 @@
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata: {name: chess-entry}
+spec:
+  selector: {istio: ingressgateway}
+  servers:
+    - port: {number: 443, name: https, protocol: HTTPS}
+      hosts: ["{{ .Values.global.host }}"]
+      tls: {mode: SIMPLE, credentialName: chess-edge-tls}
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: {name: chess-edge}
+spec:
+  hosts: ["{{ .Values.global.host }}"]
+  gateways: [chess-entry]
+  http:
+    - name: move
+      match:
+        - uri: {regex: '^/games/[^/]+/moves$'}
+          method: {exact: POST}
+      timeout: 50ms
+      retries: {attempts: 0}
+      route:
+        - destination: {host: gateway.chess.svc.cluster.local, port: {number: 8080}}
+    - name: join
+      match:
+        - uri: {regex: '^/queue/tickets$'}
+          method: {exact: POST}
+      timeout: 90ms
+      retries: {attempts: 0}
+      route:
+        - destination: {host: gateway.chess.svc.cluster.local, port: {number: 8080}}
+    - name: ticket
+      match:
+        - uri: {regex: '^/queue/tickets/[^/]+$'}
+          method: {exact: GET}
+      timeout: 66ms
+      retries: {attempts: 0}
+      route:
+        - destination: {host: gateway.chess.svc.cluster.local, port: {number: 8080}}
+    - name: leave
+      match:
+        - uri: {regex: '^/queue/tickets/[^/]+$'}
+          method: {exact: DELETE}
+      timeout: 90ms
+      retries: {attempts: 0}
+      route:
+        - destination: {host: gateway.chess.svc.cluster.local, port: {number: 8080}}
+    - name: feed
+      match:
+        - uri: {regex: '^/games/[^/]+/feed$'}
+          method: {exact: GET}
+      timeout: 0s
+      retries: {attempts: 0}
+      route:
+        - destination: {host: gateway.chess.svc.cluster.local, port: {number: 8080}}
+    - name: replay
+      match:
+        - uri: {regex: '^/games/[^/]+/replay$'}
+          method: {exact: GET}
+      timeout: 630ms
+      retries: {attempts: 0}
+      route:
+        - destination: {host: gateway.chess.svc.cluster.local, port: {number: 8080}}
+    - name: analyze
+      match:
+        - uri: {regex: '^/games/[^/]+/analyses$'}
+          method: {exact: POST}
+      timeout: 215ms
+      retries: {attempts: 0}
+      route:
+        - destination: {host: gateway.chess.svc.cluster.local, port: {number: 8080}}
+    - name: analysis
+      match:
+        - uri: {regex: '^/analyses/[^/]+$'}
+          method: {exact: GET}
+      timeout: 160ms
+      retries: {attempts: 0}
+      route:
+        - destination: {host: gateway.chess.svc.cluster.local, port: {number: 8080}}
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: {name: play-rpc}
+spec:
+  hosts: [play-service.chess.svc.cluster.local]
+  gateways: [mesh]
+  http:
+    - name: submitmove
+      match:
+        - uri: {exact: '/chess.play.v1.PlayService/SubmitMove'}
+      timeout: 44ms
+      retries: {attempts: 0}
+      route:
+        - destination: {host: play-service.chess.svc.cluster.local, port: {number: 9090}}
+    - name: joinqueue
+      match:
+        - uri: {exact: '/chess.play.v1.PlayService/JoinQueue'}
+      timeout: 82ms
+      retries: {attempts: 0}
+      route:
+        - destination: {host: play-service.chess.svc.cluster.local, port: {number: 9090}}
+    - name: getticket
+      match:
+        - uri: {exact: '/chess.play.v1.PlayService/GetTicket'}
+      timeout: 60ms
+      retries: {attempts: 0}
+      route:
+        - destination: {host: play-service.chess.svc.cluster.local, port: {number: 9090}}
+    - name: leavequeue
+      match:
+        - uri: {exact: '/chess.play.v1.PlayService/LeaveQueue'}
+      timeout: 82ms
+      retries: {attempts: 0}
+      route:
+        - destination: {host: play-service.chess.svc.cluster.local, port: {number: 9090}}
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: {name: view-rpc}
+spec:
+  hosts: [view-service.chess.svc.cluster.local]
+  gateways: [mesh]
+  http:
+    - name: openfeed
+      match:
+        - uri: {exact: '/chess.view.v1.ViewService/OpenFeed'}
+      timeout: 0s
+      retries: {attempts: 0}
+      route:
+        - destination: {host: view-service.chess.svc.cluster.local, port: {number: 9090}}
+    - name: getreplay
+      match:
+        - uri: {exact: '/chess.view.v1.ViewService/GetReplay'}
+      timeout: 600ms
+      retries: {attempts: 0}
+      route:
+        - destination: {host: view-service.chess.svc.cluster.local, port: {number: 9090}}
+    - name: requestanalysis
+      match:
+        - uri: {exact: '/chess.view.v1.ViewService/RequestAnalysis'}
+      timeout: 200ms
+      retries: {attempts: 0}
+      route:
+        - destination: {host: view-service.chess.svc.cluster.local, port: {number: 9090}}
+    - name: getanalysis
+      match:
+        - uri: {exact: '/chess.view.v1.ViewService/GetAnalysis'}
+      timeout: 150ms
+      retries: {attempts: 0}
+      route:
+        - destination: {host: view-service.chess.svc.cluster.local, port: {number: 9090}}
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata: {name: chess-strict}
+spec:
+  mtls: {mode: STRICT}
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata: {name: chess-metrics}
+spec:
+  selector: {matchLabels: {chess.io/observe: "true"}}
+  mtls: {mode: STRICT}
+  portLevelMtls:
+    "9091": {mode: DISABLE}
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata: {name: play-pool}
+spec:
+  host: play-service.chess.svc.cluster.local
+  trafficPolicy:
+    tls: {mode: ISTIO_MUTUAL}
+    loadBalancer: {simple: LEAST_REQUEST}
+    connectionPool:
+      tcp: {maxConnections: 256}
+      http: {http2MaxRequests: 1024, http1MaxPendingRequests: 128}
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 5s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 25
