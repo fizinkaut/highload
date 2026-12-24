@@ -27,7 +27,7 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install PyYAML==6.0.2
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz | tar -xz kubeconform
-          curl -fsSL --retry 3 https://github.com/prometheus/prometheus/releases/download/v3.4.1/prometheus-3.4.1.linux-amd64.tar.gz | tar -xz --strip-components=1 prometheus-3.4.1.linux-amd64/promtool
+          curl -fsSL --retry 3 https://github.com/prometheus/prometheus/releases/download/v3.4.0/prometheus-3.4.0.linux-amd64.tar.gz | tar -xz --strip-components=1 prometheus-3.4.0.linux-amd64/promtool
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - name: Check both environments without cluster credentials
         run: '"$RUNNER_TEMP/venv/bin/python" scripts/check.py'

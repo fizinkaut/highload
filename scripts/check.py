@@ -121,6 +121,7 @@ def check_platform(env, config):
             assert {"Prometheus", "PodMonitor", "ServiceMonitor", "PrometheusRule"} <= crds
             assert any(o["kind"]=="Deployment" and "operator" in o["metadata"]["name"] for o in objects)
             prom = next(o["spec"] for o in objects if o["kind"] == "Prometheus")
+            assert prom["version"] == "v3.4.0"
             assert prom["retention"] == ("35d" if env=="prod" else "2d")
             for key in ("podMonitorSelector", "ruleSelector"):
                 assert prom[key]["matchLabels"]["stack"] == "chess"
@@ -176,6 +177,38 @@ def check_recovery(tmp):
         assert zones == set(cloud["zones"])
 
 
+def test_move_rules(tmp):
+    # Keep fixtures outside the Kubernetes directories watched by Argo CD.
+    rules = tmp / "chess-move.yaml"
+    original = rules.read_text(encoding="utf-8")
+    tests = []
+    for name in ("burn.yaml", "month.yaml"):
+        fixture = Path("tests/prometheus", name)
+        dest = tmp / name
+        dest.write_bytes(fixture.read_bytes())
+        tests.append(dest)
+    print(run("promtool", "test", "rules", *tests))
+
+    # Negative control: the historical selector must break each window independently.
+    for window in ("5m", "1h", "30d"):
+        spec = yaml.safe_load(original)
+        record = "chess:s1_latency_bad:ratio" + window
+        rule, = (r for group in spec["groups"] for r in group["rules"] if r.get("record") == record)
+        rule["expr"] = rule["expr"].replace('le="100.0"', 'le="100"')
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            (folder / rules.name).write_text(yaml.safe_dump(spec, allow_unicode=True), encoding="utf-8")
+            fixture = tests[1] if window == "30d" else tests[0]
+            target = folder / fixture.name
+            target.write_bytes(fixture.read_bytes())
+            result = subprocess.run(["promtool", "test", "rules", str(target)],
+                                    capture_output=True, text=True, encoding="utf-8")
+            output = result.stdout + result.stderr
+            if result.returncode == 0 or record not in output:
+                raise RuntimeError(f"Regression not detected for {record}: {output}")
+            print(f"Negative control: old selector rejected for {record}")
+
+
 def main():
     for command in [("helm","version","--short"), ("terraform","version"),
                     ("kubeconform","-v"), ("promtool","--version")]:
@@ -216,6 +249,7 @@ def main():
                     raw = tmp / (doc["metadata"]["name"] + ".yaml")
                     raw.write_text(yaml.safe_dump(doc["spec"], allow_unicode=True))
                     print(run("promtool","check","rules",raw))
+        test_move_rules(tmp)
         print("All checks passed")
 
 if __name__ == "__main__":

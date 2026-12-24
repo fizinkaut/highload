@@ -18,7 +18,7 @@ spec:
         - record: chess:s1_latency_bad:ratio5m
           expr: |
             clamp(
-              1 - ((sum(increase(istio_request_duration_milliseconds_bucket{reporter="source",scenario="s1",job="chess-edge",le="100",response_code=~"2..|400|401|403|404|409"}[5m])) or vector(0)) / sum(increase(istio_requests_total{reporter="source",scenario="s1",job="chess-edge"}[5m]))),
+              1 - ((sum(increase(istio_request_duration_milliseconds_bucket{reporter="source",scenario="s1",job="chess-edge",le="100.0",response_code=~"2..|400|401|403|404|409"}[5m])) or vector(0)) / sum(increase(istio_requests_total{reporter="source",scenario="s1",job="chess-edge"}[5m]))),
               0, 1
             ) and (sum(increase(istio_requests_total{reporter="source",scenario="s1",job="chess-edge"}[5m])) > 0)
     - name: chess.s1.1h
@@ -33,7 +33,7 @@ spec:
         - record: chess:s1_latency_bad:ratio1h
           expr: |
             clamp(
-              1 - ((sum(increase(istio_request_duration_milliseconds_bucket{reporter="source",scenario="s1",job="chess-edge",le="100",response_code=~"2..|400|401|403|404|409"}[1h])) or vector(0)) / sum(increase(istio_requests_total{reporter="source",scenario="s1",job="chess-edge"}[1h]))),
+              1 - ((sum(increase(istio_request_duration_milliseconds_bucket{reporter="source",scenario="s1",job="chess-edge",le="100.0",response_code=~"2..|400|401|403|404|409"}[1h])) or vector(0)) / sum(increase(istio_requests_total{reporter="source",scenario="s1",job="chess-edge"}[1h]))),
               0, 1
             ) and (sum(increase(istio_requests_total{reporter="source",scenario="s1",job="chess-edge"}[1h])) > 0)
     - name: chess.s1.30d
@@ -48,7 +48,7 @@ spec:
         - record: chess:s1_latency_bad:ratio30d
           expr: |
             clamp(
-              1 - ((sum(increase(istio_request_duration_milliseconds_bucket{reporter="source",scenario="s1",job="chess-edge",le="100",response_code=~"2..|400|401|403|404|409"}[30d])) or vector(0)) / sum(increase(istio_requests_total{reporter="source",scenario="s1",job="chess-edge"}[30d]))),
+              1 - ((sum(increase(istio_request_duration_milliseconds_bucket{reporter="source",scenario="s1",job="chess-edge",le="100.0",response_code=~"2..|400|401|403|404|409"}[30d])) or vector(0)) / sum(increase(istio_requests_total{reporter="source",scenario="s1",job="chess-edge"}[30d]))),
               0, 1
             ) and (sum(increase(istio_requests_total{reporter="source",scenario="s1",job="chess-edge"}[30d])) > 0)
     - name: chess.s1.burn
