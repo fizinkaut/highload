@@ -28,6 +28,9 @@ spec:
     metadata:
       labels: {app: crdb, shard: "z{{ $i }}"}
     spec:
+      {{- if gt (int $.Values.rf) 1 }}
+      serviceAccountName: crdb-backup
+      {{- end }}
       nodeSelector: {topology.kubernetes.io/zone: {{ $zone }}}
       affinity:
         podAntiAffinity:
