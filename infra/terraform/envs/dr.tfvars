@@ -1,0 +1,9 @@
+project        = "fizinkaut-chess-prod"
+env            = "dr"
+region         = "europe-west1"
+zones          = ["europe-west1-b","europe-west1-c","europe-west1-d"]
+machine        = "n2-standard-32"
+nodes_per_zone = 20
+subnet         = "10.40.0.0/20"
+pods           = "10.44.0.0/16"
+services       = "10.45.0.0/20"

@@ -27,6 +27,10 @@ Deployment_Node(gcp, "Google Cloud · europe-west4", "VPC chess-prod") {
     }
   }
 }
+Deployment_Node(dr, "Google Cloud · europe-west1", "Вне основного региона") {
+  ContainerDb(copies, "Архив и резервные копии chess", "GCS Standard", "Полная копия еженедельно, дельты каждый час")
+}
+Rel(db, copies, "Асинхронный BACKUP", "HTTPS, Workload Identity")
 Rel(client, lb, "HTTPS и SSE", "443")
 Rel(lb, ing, "Передача TLS", "TCP")
 Rel(ing, gw, "Маршруты S1–S4", "mTLS")

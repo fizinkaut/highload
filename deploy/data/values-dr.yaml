@@ -1,0 +1,3 @@
+# Overlay on values-prod.yaml for isolated recovery only.
+zones: [europe-west1-b, europe-west1-c, europe-west1-d]
+crdbServiceAccount: crdb-restore

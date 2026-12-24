@@ -29,7 +29,7 @@ spec:
       labels: {app: crdb, shard: "z{{ $i }}"}
     spec:
       {{- if gt (int $.Values.rf) 1 }}
-      serviceAccountName: crdb-backup
+      serviceAccountName: {{ default "crdb-backup" $.Values.crdbServiceAccount | quote }}
       {{- end }}
       nodeSelector: {topology.kubernetes.io/zone: {{ $zone }}}
       affinity:
@@ -47,7 +47,7 @@ spec:
             - --certs-dir=/certs
             - --store=/data/store
             - --advertise-addr=$(POD_NAME).crdb.data.svc.cluster.local:26257
-            - --locality=region=europe-west4,zone={{ $zone }}
+            - --locality=region={{ regexReplaceAll "-[a-z]$" $zone "" }},zone={{ $zone }}
             - --cache=25%
             - --max-sql-memory=25%
             {{- if gt (int $.Values.rf) 1 }}

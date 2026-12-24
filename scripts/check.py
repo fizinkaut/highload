@@ -131,6 +131,51 @@ def check_platform(env, config):
             assert pod["metadata"]["labels"]["istio"] == "ingressgateway"
             assert any(p["containerPort"]==15090 for p in pod["spec"]["containers"][0]["ports"])
 
+def check_capacity(objects):
+    from math import ceil
+    hpa = next(o["spec"] for o in objects if o["kind"] == "HorizontalPodAutoscaler")
+    metric = hpa["metrics"][0]["containerResource"]
+    assert metric["name"] == "cpu" and metric["container"] == "gateway"
+    deploy = next(o["spec"] for o in objects if o["kind"] == "Deployment"
+                  and o["metadata"]["name"] == hpa["scaleTargetRef"]["name"])
+    app = next(c for c in deploy["template"]["spec"]["containers"] if c["name"] == metric["container"])
+    target = float(app["resources"]["requests"]["cpu"]) * metric["target"]["averageUtilization"] / 100
+    base = (103711 * 200 + 200222 * 60) / 1e6
+    peak = base + (350000 / 16) * (200 + 60 + 2500) / 1e6
+    steady = max(ceil(base / target), ceil(1050000 / 70000))
+    burst = max(ceil(peak / target), ceil(1400000 / 70000))
+    assert hpa["minReplicas"] == 3 * ceil(steady / 2)
+    assert hpa["maxReplicas"] == burst
+    print(f"gateway: {base:.5f} -> {peak:.5f} CPU, {steady} steady, {burst} burst")
+
+
+def check_recovery(tmp):
+    prod = check_values("infra/terraform", "prod")
+    dr = check_values("infra/terraform", "dr")
+    assert prod["region"] != dr["region"] and len(set(dr["zones"])) == 3
+    assert (dr["machine"], dr["nodes_per_zone"]) == (prod["machine"], prod["nodes_per_zone"])
+    assert dr["project"] == prod["project"]
+    assert f'gs://{prod["project"]}-chess-dr-eu1/chess/v1?AUTH=implicit' in Path("db/backup-prod.sql").read_text()
+    assert dr["region"].upper() in Path("infra/terraform/backup.tf").read_text()
+    for site, cloud, account in [("prod", prod, "crdb-backup"), ("dr", dr, "crdb-restore")]:
+        args = ["-f", "deploy/data/values-prod.yaml", "--kube-version", KUBE]
+        if site == "dr":
+            args += ["-f", "deploy/data/values-dr.yaml"]
+            print(run("helm", "lint", "deploy/data", "--strict", *args))
+        objects = validate(run("helm", "template", "data", "deploy/data", "-n", "data", *args), tmp)
+        nodes = [d["spec"] for d in objects if d["kind"] == "StatefulSet"
+                 and d["metadata"]["name"].startswith("crdb-")]
+        assert len(nodes) == 3
+        zones = set()
+        for node in nodes:
+            pod = node["template"]["spec"]
+            zone = pod["nodeSelector"]["topology.kubernetes.io/zone"]
+            zones.add(zone)
+            assert node["replicas"] == 16 and pod["serviceAccountName"] == account
+            assert f'--locality=region={cloud["region"]},zone={zone}' in pod["containers"][0]["args"]
+        assert zones == set(cloud["zones"])
+
+
 def main():
     for command in [("helm","version","--short"), ("terraform","version"),
                     ("kubeconform","-v"), ("promtool","--version")]:
@@ -157,11 +202,14 @@ def main():
                     kinds = [o["kind"] for o in objects]
                     assert kinds.count("Deployment")==4 and kinds.count("VirtualService")==3
                     assert kinds.count("HorizontalPodAutoscaler")==int(env=="prod")
+                    if env == "prod":
+                        check_capacity(objects)
                     assert kinds.count("PodDisruptionBudget")==4*int(env=="prod")
                 else:
                     assert sum(x["spec"]["replicas"] for x in objects if x["kind"]=="StatefulSet")== (51 if env=="prod" else 2)
             validate(Path(f"deploy/argocd/{env}.yaml").read_text(encoding="utf-8"),tmp)
             check_platform(env, platform)
+        check_recovery(tmp)
         for file in sorted(Path("monitoring").rglob("*.yaml")):
             for doc in validate(file.read_text(encoding="utf-8"),tmp):
                 if doc["kind"]=="PrometheusRule":
